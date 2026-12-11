@@ -24,6 +24,8 @@
 
 `image_vision` supports **Elixir 1.17** and later on **OTP 26** and later.
 
+On OTP 26, also add the [json_polyfill](https://hex.pm/packages/json_polyfill) package, `{:json_polyfill, "~> 0.2 or ~> 1.0"}`: it provides the OTP 27 `:json` module that `Image.Segmentation.segment_panoptic/2` and the `color` dependency use. OTP 27 and later need no extra dependency.
+
 ## Installation
 
 Add `:image_vision` to `mix.exs` along with whichever optional ML runtime the tasks you use need:

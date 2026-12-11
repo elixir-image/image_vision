@@ -12,6 +12,8 @@
 
 * Drops the `:plug` dependency, which `color` 1.2 no longer needs to compile.
 
+* `json_polyfill` is now a dev and test dependency only, as in `image` and `color`. On OTP 26, add `{:json_polyfill, "~> 0.2 or ~> 1.0"}` to your own deps.
+
 ### Fixed
 
 * `Image.Classification.classifier/1` and `embedder/1` return `{:error, reason}` when the featurizer fails to load, instead of raising `MatchError`.
