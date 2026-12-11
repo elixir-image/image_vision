@@ -134,6 +134,35 @@ jobs:
           MIX_ENV: release
         run: mix docs --warnings-as-errors
 
+  # image_vision's own build has both Ortex and Bumblebee, so it cannot
+  # see a module that breaks when a consumer has only one of them, or
+  # neither. This job builds it as a path dependency of a generated
+  # consumer for each case and fails on any warning in its compile
+  # output, or if the wrong task modules compile. See the script.
+  optional-deps:
+    name: "Optional dependencies: ${{ matrix.variant }}"
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        elixir: ["1.20.5-otp-29"]
+        otp: ["29.2"]
+        variant: [none, ortex, bumblebee]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+
+      - name: Compile as a dependency of a consumer with ${{ matrix.variant }}
+        run: .github/scripts/optional_deps.sh ${{ matrix.variant }}
+
   # The test rows run the committed lock, but a consumer resolves the
   # newest versions the requirements allow. This job runs the whole
   # suite, ML tests included, on fresh dependencies on the lint row's

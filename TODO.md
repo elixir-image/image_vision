@@ -4,8 +4,6 @@ The work planned for `image_vision`. Design documents are under [plans/](plans/)
 
 ## Open
 
-* [ ] **Check the build without optional dependencies in CI** — add a `mix compile --no-optional-deps --warnings-as-errors` step so the compile-time gating on Bumblebee and Ortex stays correct.
-
 * [ ] **Pre-download the face detection model** — `mix image_vision.download_models` has no flag for the YuNet model used by `Image.FaceDetection`.
 
 ## In progress
@@ -23,6 +21,8 @@ The work planned for `image_vision`. Design documents are under [plans/](plans/)
 * [ ] **Aesthetic-quality scoring** — rate composition, sharpness and exposure to pick the best frame or variant. Waiting for a NIMA or MUSIQ variant with a clean ONNX export and a permissive licence.
 
 ## Done
+
+* [x] **Check the build without optional dependencies in CI** — the `optional-deps` job builds image_vision as a path dependency with Ortex only, Bumblebee only and neither, failing on warnings or the wrong task modules. 2026-12-11.
 
 * [x] **Support Image 1.0** — requires `image ~> 1.0`, with the credo, CI, README and livebook updates. 2026-12-11, v0.5.0.
 
