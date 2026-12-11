@@ -46,7 +46,10 @@ defmodule ImageVision.MixProject do
   defp deps do
     [
       # The core image-processing library.
-      {:image, "~> 1.0"},
+      # RELEASE REVIEW ONLY: path dependencies, not to be committed.
+      # Restore {:image, "~> 1.1"} (and drop :color) at publish time.
+      {:image, path: "../image"},
+      {:color, path: "../color", override: true},
 
       # Used to download ONNX model weights on first call.
       {:req, "~> 0.5"},
@@ -132,8 +135,27 @@ defmodule ImageVision.MixProject do
       extra_section: "Guides",
       extras: extras(),
       groups_for_extras: groups_for_extras(),
+      groups_for_modules: groups_for_modules(),
       formatters: ["html", "markdown"],
       skip_undefined_reference_warnings_on: ["changelog", "CHANGELOG.md"]
+    ]
+  end
+
+  defp groups_for_modules do
+    [
+      "Vision tasks": [
+        Image.Classification,
+        Image.Detection,
+        Image.FaceDetection,
+        Image.Segmentation,
+        Image.Background,
+        Image.Captioning,
+        Image.ZeroShot
+      ],
+      "Model management": [
+        ImageVision.ModelCache,
+        ImageVision.ModelRegistry
+      ]
     ]
   end
 

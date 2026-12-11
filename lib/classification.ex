@@ -160,6 +160,12 @@ if ImageVision.bumblebee_configured?() do
     * `{:error, %Image.Error{reason: :model_load_failed}}` if the
       model could not be loaded.
 
+    ### Example
+
+        iex> {Nx.Serving, options} = Image.Classification.classifier()
+        iex> Keyword.take(options, [:name, :batch_timeout])
+        [name: Image.Classification.Server, batch_timeout: 100]
+
     """
     @spec classifier(configuration :: Keyword.t()) ::
             {Nx.Serving, Keyword.t()} | {:error, Image.error()}
@@ -220,6 +226,12 @@ if ImageVision.bumblebee_configured?() do
 
     * `{:error, %Image.Error{reason: :model_load_failed}}` if the
       model could not be loaded.
+
+    ### Example
+
+        iex> {Nx.Serving, options} = Image.Classification.embedder()
+        iex> Keyword.take(options, [:name, :batch_timeout])
+        [name: Image.Classification.EmbeddingServer, batch_timeout: 100]
 
     """
     @spec embedder(configuration :: Keyword.t()) ::

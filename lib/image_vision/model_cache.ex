@@ -129,6 +129,12 @@ defmodule ImageVision.ModelCache do
 
   * The absolute local path as a binary.
 
+  ### Example
+
+      iex> path = ImageVision.ModelCache.path("opencv/face_detection_yunet", "face_detection_yunet_2023mar.onnx")
+      iex> Path.relative_to(path, ImageVision.ModelCache.cache_root())
+      "opencv/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+
   """
   @spec path(String.t(), String.t()) :: Path.t()
   def path(repo, filename) when is_binary(repo) and is_binary(filename) do
@@ -149,6 +155,11 @@ defmodule ImageVision.ModelCache do
 
   * A boolean.
 
+  ### Example
+
+      iex> ImageVision.ModelCache.cached?("opencv/face_detection_yunet", "no_such_file.onnx")
+      false
+
   """
   @spec cached?(String.t(), String.t()) :: boolean()
   def cached?(repo, filename) when is_binary(repo) and is_binary(filename) do
@@ -164,6 +175,12 @@ defmodule ImageVision.ModelCache do
   ### Returns
 
   * The absolute path as a binary.
+
+  ### Example
+
+      iex> root = ImageVision.ModelCache.cache_root()
+      iex> Path.type(root)
+      :absolute
 
   """
   @spec cache_root() :: Path.t()

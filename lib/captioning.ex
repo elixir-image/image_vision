@@ -149,6 +149,12 @@ if ImageVision.bumblebee_configured?() do
     * `{:error, %Image.Error{reason: :model_load_failed}}` if the
       model could not be loaded.
 
+    ### Example
+
+        iex> {Nx.Serving, options} = Image.Captioning.captioner()
+        iex> Keyword.take(options, [:name, :batch_timeout])
+        [name: Image.Captioning.Server, batch_timeout: 100]
+
     """
     @spec captioner(configuration :: Keyword.t()) ::
             {Nx.Serving, Keyword.t()} | {:error, Image.error()}

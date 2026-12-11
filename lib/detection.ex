@@ -395,6 +395,14 @@ if ImageVision.ortex_configured?() do
     * A list of 80 COCO class names as binaries, in the order used
       by RT-DETR.
 
+    ### Example
+
+        iex> classes = Image.Detection.classes()
+        iex> length(classes)
+        80
+        iex> Enum.take(classes, 3)
+        ["person", "bicycle", "car"]
+
     """
     @spec classes() :: [String.t()]
     def classes do

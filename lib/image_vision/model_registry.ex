@@ -24,7 +24,7 @@ defmodule ImageVision.ModelRegistry do
   registry to your own supervision tree:
 
       # mix.exs
-      {:image_vision, "~> 0.5", runtime: false}
+      {:image_vision, "~> 0.6", runtime: false}
 
       # application.ex
       children = [
@@ -57,6 +57,15 @@ defmodule ImageVision.ModelRegistry do
 
   * `{:error, {:already_started, pid}}` if the registry is already
     running.
+
+  ### Example
+
+  The `:image_vision` application starts the registry, so starting
+  it again returns the running process:
+
+      iex> {:error, {:already_started, pid}} = ImageVision.ModelRegistry.start_link()
+      iex> pid == Process.whereis(ImageVision.ModelRegistry)
+      true
 
   """
   @spec start_link(Keyword.t()) :: GenServer.on_start()
