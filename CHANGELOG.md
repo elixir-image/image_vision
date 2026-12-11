@@ -26,6 +26,8 @@
 
 * Declares `nx_image` as a dependency, so `Image.Segmentation` and `Image.Background` work without Bumblebee. Builds without Bumblebee no longer warn.
 
+* `Image.FaceDetection` letterboxes instead of stretching to the model's square input, so it finds faces in images wider or taller than about 2:1, with boxes of the right shape. Images far from square are also searched in overlapping square tiles, so small faces are found at full resolution.
+
 ## [0.5.0] 2026-12-11
 
 ### Breaking changes

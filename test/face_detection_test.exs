@@ -98,6 +98,44 @@ defmodule Image.FaceDetectionTest do
     end
   end
 
+  describe "detect/2 — wide and tall images" do
+    @describetag :ml
+
+    # The face in jose.png, placed on grey canvases far from square.
+    # Before letterboxing, stretching the canvas to the model's square
+    # input squashed the face until it was not found past about 2.5:1.
+    setup do
+      face = Image.open!(Path.join(__DIR__, "support/images/jose.png"))
+      [{x, y, width, height}] = Image.FaceDetection.boxes!(face)
+      %{face: face, face_box: {x, y, width, height}}
+    end
+
+    test "finds the face, with its own proportions, in wide and tall canvases", context do
+      for {canvas_width, canvas_height, face_x, face_y} <- [
+            {1200, 400, 900, 80},
+            {3000, 600, 2610, 180},
+            {400, 1200, 140, 480},
+            {600, 3000, 330, 1380}
+          ] do
+        canvas = place_face(context.face, canvas_width, canvas_height, face_x, face_y)
+
+        assert [%{box: box}] = Image.FaceDetection.detect!(canvas),
+               "expected one face in #{canvas_width}x#{canvas_height}"
+
+        assert_near_box(box, context.face_box, face_x, face_y, 1.0)
+      end
+    end
+
+    test "finds a face too large for any tile exactly once", context do
+      scale = 390 / 240
+      face = Image.resize!(context.face, scale)
+      canvas = place_face(face, 1200, 400, 300, 5)
+
+      assert [%{box: box}] = Image.FaceDetection.detect!(canvas)
+      assert_near_box(box, context.face_box, 300, 5, scale)
+    end
+  end
+
   describe "detect/2 — no-face image" do
     @describetag :ml
     test "returns empty (or near-empty) for a non-face image" do
@@ -268,5 +306,28 @@ defmodule Image.FaceDetectionTest do
                  Image.FaceDetection.draw_boxes(bad, image)
       end
     end
+  end
+
+  defp place_face(face, canvas_width, canvas_height, x, y) do
+    canvas_width
+    |> Image.new!(canvas_height, color: [128, 128, 128])
+    |> Image.compose!(face, x: x, y: y)
+  end
+
+  # The box found on the canvas is the face's own box, scaled and
+  # moved to where the face was placed, give or take a few pixels.
+  defp assert_near_box(
+         {x, y, width, height},
+         {face_x, face_y, face_width, face_height},
+         dx,
+         dy,
+         scale
+       ) do
+    tolerance = 12 * scale
+
+    assert abs(x - (face_x * scale + dx)) <= tolerance
+    assert abs(y - (face_y * scale + dy)) <= tolerance
+    assert abs(width - face_width * scale) <= tolerance
+    assert abs(height - face_height * scale) <= tolerance
   end
 end

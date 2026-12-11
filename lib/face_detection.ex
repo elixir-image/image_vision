@@ -29,6 +29,16 @@ if ImageVision.ortex_configured?() do
     convention; `SCRFD` and `BlazeFace` exports differ enough
     that they need a different post-processor.
 
+    ## Wide and tall images
+
+    The model takes a 640×640 input. The image is resized to fit it
+    with its proportions kept, so faces are never squashed. An image
+    whose long side is more than 1.2 times its short side is also
+    searched in overlapping square tiles as tall (or as wide) as the
+    image, so a small face in a landscape photo or a panorama
+    reaches the model at full resolution. Each tile is one more model
+    pass: a 4:3 photo takes three passes and a 3:1 banner six.
+
     ## Drawing detections
 
     Use `draw_boxes/3` to overlay rectangles + landmarks on the
@@ -64,6 +74,12 @@ if ImageVision.ortex_configured?() do
     @input_size 640
     @default_min_score 0.6
     @default_nms_iou 0.3
+
+    # An image whose long side is more than this multiple of its
+    # short side is also searched in square tiles (see `regions/2`).
+    # Closer to square, a tile gains too little resolution over the
+    # whole image to be worth another pass.
+    @tile_min_aspect 1.2
 
     @typedoc """
     A bounding box `{x, y, width, height}` in pixel coordinates of the
@@ -156,15 +172,12 @@ if ImageVision.ortex_configured?() do
       # buffer, land elsewhere in the frame.
       with {:ok, {image, _flags}} <- Image.autorotate(image),
            {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, model_file),
-           {:ok, {tensor, scale_x, scale_y}} <- preprocess(image),
-           {:ok, outputs} <- ImageVision.Onnx.run(model, tensor) do
+           regions = regions(Image.width(image), Image.height(image)),
+           {:ok, faces} <- detect_regions(regions, model, image, min_score, []) do
         faces =
-          postprocess(outputs, scale_x, scale_y,
-            min_score: min_score,
-            nms_iou: nms_iou,
-            max_width: Image.width(image),
-            max_height: Image.height(image)
-          )
+          faces
+          |> nms(nms_iou)
+          |> Enum.sort_by(& &1.score, :desc)
 
         {:ok, faces}
       end
@@ -593,31 +606,155 @@ if ImageVision.ortex_configured?() do
 
     # --- Internal: model loading + preprocessing + post-processing ---
 
-    # Resize to @input_size × @input_size, transpose to NCHW,
+    # Detection runs over a list of regions of the image: the whole
+    # image, which finds the large faces, and for an image that is
+    # not close to square, square tiles as tall (or as wide) as the
+    # image, which find the small ones. Each region is letterboxed to
+    # the model's input, so a tile reaches the model with its short
+    # side at @input_size where the whole image reaches it with its
+    # long side there.
+    #
+    # Tiles overlap by half, so any face no wider than half a tile
+    # lies wholly within one tile. A tile drops the faces cut by an
+    # edge it shares with another tile; a face too large to fit in
+    # any tile is found by the whole-image pass. The detections of
+    # every region are merged by non-maximum suppression.
+    defp regions(width, height) do
+      whole = region(0, 0, width, height, width, height)
+      [whole | tiles(width, height)]
+    end
+
+    defp tiles(width, height) when width > height * @tile_min_aspect do
+      for x <- tile_offsets(width, height) do
+        region(x, 0, height, height, width, height)
+      end
+    end
+
+    defp tiles(width, height) when height > width * @tile_min_aspect do
+      for y <- tile_offsets(height, width) do
+        region(0, y, width, width, width, height)
+      end
+    end
+
+    defp tiles(_width, _height) do
+      []
+    end
+
+    defp tile_offsets(length, side) do
+      step = max(div(side, 2), 1)
+      last = length - side
+
+      0
+      |> Stream.iterate(&(&1 + step))
+      |> Enum.take_while(&(&1 < last))
+      |> Kernel.++([last])
+    end
+
+    # An edge is interior when another tile covers the image beyond
+    # it, so a face cut by that edge is found whole elsewhere.
+    defp region(x, y, width, height, image_width, image_height) do
+      %{
+        x: x,
+        y: y,
+        width: width,
+        height: height,
+        left: x > 0,
+        top: y > 0,
+        right: x + width < image_width,
+        bottom: y + height < image_height
+      }
+    end
+
+    defp detect_regions([], _model, _image, _min_score, faces) do
+      {:ok, faces}
+    end
+
+    defp detect_regions([region | rest], model, image, min_score, faces) do
+      with {:ok, region_faces} <- detect_region(model, image, region, min_score) do
+        detect_regions(rest, model, image, min_score, region_faces ++ faces)
+      end
+    end
+
+    defp detect_region(model, image, region, min_score) do
+      with {:ok, view} <- crop_region(image, region),
+           {:ok, {tensor, scale_x, scale_y}} <- preprocess(view),
+           {:ok, outputs} <- ImageVision.Onnx.run(model, tensor) do
+        faces =
+          outputs
+          |> postprocess(scale_x, scale_y,
+            min_score: min_score,
+            max_width: region.width,
+            max_height: region.height
+          )
+          |> Enum.reject(&cut_by_interior_edge?(&1, region))
+          |> Enum.map(&offset_face(&1, region))
+
+        {:ok, faces}
+      end
+    end
+
+    defp crop_region(image, region) do
+      if region.width == Image.width(image) and region.height == Image.height(image) do
+        {:ok, image}
+      else
+        Image.crop(image, region.x, region.y, region.width, region.height)
+      end
+    end
+
+    # Boxes are clamped to the region, so a face cut by an edge
+    # reports a box that reaches it.
+    defp cut_by_interior_edge?(%{box: {x, y, width, height}}, region) do
+      (region.left and x <= 1) or
+        (region.top and y <= 1) or
+        (region.right and x + width >= region.width - 1) or
+        (region.bottom and y + height >= region.height - 1)
+    end
+
+    defp offset_face(%{box: {x, y, width, height}, landmarks: landmarks} = face, region) do
+      landmarks =
+        Enum.map(landmarks, fn {landmark_x, landmark_y} ->
+          {landmark_x + region.x, landmark_y + region.y}
+        end)
+
+      %{face | box: {x + region.x, y + region.y, width, height}, landmarks: landmarks}
+    end
+
+    # Letterbox to @input_size × @input_size, transpose to NCHW,
     # and add a batch axis. YuNet expects raw `[0, 255]` u8
     # values cast to f32 — no normalisation. Returns the
     # tensor plus the per-axis scale factor needed to map
     # predictions back to the original image.
+    #
+    # The image is resized to fit the square with its proportions
+    # kept and embedded at the top-left corner, so the padding is
+    # on the right or the bottom and there is no offset to undo.
+    # Stretching it to the square instead squashes the faces in a
+    # wide or tall image until the model no longer finds them.
     defp preprocess(%Vimage{} = image) do
       with {:ok, flat} <- Image.flatten(image),
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb),
-           {:ok, resized} <- force_resize(srgb),
-           {:ok, tensor} <- Image.to_nx(resized, backend: Nx.BinaryBackend) do
+           {:ok, resized} <- fit_resize(srgb),
+           {:ok, letterboxed} <- letterbox(resized),
+           {:ok, tensor} <- Image.to_nx(letterboxed, backend: Nx.BinaryBackend) do
         tensor =
           tensor
           |> Nx.as_type(:f32)
           |> Nx.transpose(axes: [2, 0, 1])
           |> Nx.new_axis(0)
 
-        scale_x = Image.width(image) / @input_size
-        scale_y = Image.height(image) / @input_size
+        scale_x = Image.width(image) / Image.width(resized)
+        scale_y = Image.height(image) / Image.height(resized)
 
         {:ok, {tensor, scale_x, scale_y}}
       end
     end
 
-    defp force_resize(image) do
-      Image.thumbnail(image, @input_size, height: @input_size, resize: :force)
+    defp fit_resize(image) do
+      Image.thumbnail(image, @input_size, height: @input_size)
+    end
+
+    defp letterbox(image) do
+      Image.embed(image, @input_size, @input_size, x: 0, y: 0, background: [0, 0, 0])
     end
 
     # YuNet 2023-March emits 12 output tensors in a fixed
@@ -636,7 +773,6 @@ if ImageVision.ortex_configured?() do
     # The score for each anchor is `sigmoid(cls) × sigmoid(obj)`.
     defp postprocess(outputs, scale_x, scale_y, options) do
       min_score = Keyword.fetch!(options, :min_score)
-      nms_iou = Keyword.fetch!(options, :nms_iou)
       max_width = Keyword.fetch!(options, :max_width)
       max_height = Keyword.fetch!(options, :max_height)
 
@@ -654,8 +790,7 @@ if ImageVision.ortex_configured?() do
         {32, cls32, obj32, bbox32, kps32}
       ]
 
-      stride_inputs
-      |> Enum.flat_map(fn {stride, cls, obj, bbox, kps} ->
+      Enum.flat_map(stride_inputs, fn {stride, cls, obj, bbox, kps} ->
         decode_stride(cls, obj, bbox, kps,
           stride: stride,
           scale_x: scale_x,
@@ -665,8 +800,6 @@ if ImageVision.ortex_configured?() do
           max_height: max_height
         )
       end)
-      |> nms(nms_iou)
-      |> Enum.sort_by(& &1.score, :desc)
     end
 
     # For each anchor in the feature map, generate a prior
