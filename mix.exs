@@ -51,12 +51,6 @@ defmodule ImageVision.MixProject do
       # Used to download ONNX model weights on first call.
       {:req, "~> 0.5"},
 
-      # Transitive workaround: the `:color` dep (pulled in via `:image`)
-      # has a `Code.ensure_loaded?(Plug.Router)` check that misbehaves on
-      # Elixir 1.20-rc.4. Including `:plug` ensures the conditional
-      # branch compiles cleanly. Remove once `:color` upstream is fixed.
-      {:plug, "~> 1.15", optional: true},
-
       # --- ML deps ---
       #
       # Segmentation and detection run ONNX models via Ortex.

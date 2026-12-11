@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.0] 2026-12-11
+
+### Breaking changes
+
+* Requires `image ~> 1.0`, so errors from `image` are `%Image.Error{}` structs with atom reasons. Projects still on Image 0.x stay on `image_vision` 0.4.
+
+### Changed
+
+* Caps `fine` at `~> 0.1.6`, so EXLA 0.13 (the newest EXLA that Ortex's Nx requirement allows) compiles on a fresh resolution.
+
+* Drops the `:plug` dependency, which `color` 1.2 no longer needs to compile.
+
+### Fixed
+
+* `Image.Classification.classifier/1` and `embedder/1` return `{:error, reason}` when the featurizer fails to load, instead of raising `MatchError`.
+
 ## [0.4.0] 2026-05-23
 
 ### Updated
