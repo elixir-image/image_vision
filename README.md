@@ -2,6 +2,49 @@
 
 `ImageVision` is a simple, opinionated image vision library for Elixir. It sits alongside the [`image`](https://hex.pm/packages/image) library and answers common questions about an image — **what's in it**, **where are the objects**, **which pixels belong to which object**, **what's the foreground**, **describe it in words**, **does it match these labels** — with strong defaults and no ML expertise required.
 
+## Features
+
+* **Classification** — `Image.Classification.labels/2` names what is in an image, and `Image.Classification.embed/2` returns a feature vector for similarity search.
+
+* **Object detection** — `Image.Detection.detect/2` returns labelled bounding boxes, and `Image.Detection.draw_bbox_with_labels/3` draws them.
+
+* **Segmentation** — `Image.Segmentation.segment/2` isolates the object at a point or in a box, and `Image.Segmentation.segment_panoptic/2` labels every region of an image.
+
+* **Background removal** — `Image.Background.remove/2` cuts out the foreground of any image, whatever its class.
+
+* **Face detection** — `Image.FaceDetection.detect/2` returns face boxes and five facial landmarks, and `Image.FaceDetection.crop_largest/2` crops to the largest face.
+
+* **Captioning** — `Image.Captioning.caption/2` describes an image in a sentence.
+
+* **Zero-shot classification** — `Image.ZeroShot.classify/3` scores an image against labels you supply, with no retraining.
+
+* **Strong defaults** — one permissively licensed model per task, downloaded and cached on first use.
+
+## Supported Elixir and OTP versions
+
+`image_vision` supports **Elixir 1.17** and later on **OTP 26** and later.
+
+## Installation
+
+Add `:image_vision` to `mix.exs` along with whichever optional ML runtime the tasks you use need:
+
+```elixir
+def deps do
+  [
+    {:image_vision, "~> 0.5"},
+
+    # Required for Image.Classification, Image.Captioning and Image.ZeroShot
+    {:bumblebee, "~> 0.7"},
+
+    # Required for Image.Detection, Image.Segmentation, Image.Background
+    # and Image.FaceDetection
+    {:ortex, "~> 0.1"}
+  ]
+end
+```
+
+`:bumblebee` and `:ortex` are optional: omit either one and the modules that need it are not compiled. `:nx` and `:exla` are dependencies of `image_vision` itself, so they need no entry of their own.
+
 ## Quick start
 
 ```elixir
@@ -51,28 +94,6 @@ iex> Image.ZeroShot.classify(puppy, ["a dog", "a cat", "a horse"])
 [%{label: "a dog", score: 0.998}, %{label: "a cat", score: 0.002}, ...]
 ```
 
-## Installation
-
-Add `:image_vision` to `mix.exs` along with whichever optional ML backends you need:
-
-```elixir
-def deps do
-  [
-    {:image_vision, "~> 0.3"},
-
-    # Required for Image.Classification and Image.Classification.embed/2
-    {:bumblebee, "~> 0.6"},
-    {:nx, "~> 0.10"},
-    {:exla, "~> 0.10"},     # or {:torchx, "~> 0.10"} for Torch backend
-
-    # Required for Image.Detection and Image.Segmentation
-    {:ortex, "~> 0.1"}
-  ]
-end
-```
-
-All ML deps are optional — omit any you do not use. The library compiles cleanly without them.
-
 ## Prerequisites
 
 For the vast majority of users on Linux x86_64, macOS (Intel and Apple Silicon), and Windows x86_64, **no native toolchain is required**. The libraries used here ship precompiled native binaries for those platforms and `mix deps.get` is all you need.
@@ -103,6 +124,7 @@ Model weights are downloaded on first call and cached on disk. Across all defaul
 | Segmentation (SAM 2) | `SharpAI/sam2-hiera-tiny-onnx` | ~150 MB |
 | Segmentation (panoptic) | `Xenova/detr-resnet-50-panoptic` | ~175 MB |
 | Background removal | `onnx-community/BiRefNet_lite-ONNX` | ~210 MB |
+| Face detection | `opencv/face_detection_yunet` | ~340 KB |
 | Captioning | `Salesforce/blip-image-captioning-base` | ~990 MB |
 | Zero-shot classification | `openai/clip-vit-base-patch32` | ~605 MB |
 
@@ -152,6 +174,7 @@ All models are permissively licensed. Weights are downloaded automatically on fi
 | Promptable segmentation | [`SharpAI/sam2-hiera-tiny-onnx`](https://huggingface.co/SharpAI/sam2-hiera-tiny-onnx) | Apache 2.0 | ~150 MB |
 | Panoptic segmentation | [`Xenova/detr-resnet-50-panoptic`](https://huggingface.co/Xenova/detr-resnet-50-panoptic) | Apache 2.0 | ~175 MB |
 | Background removal | [`onnx-community/BiRefNet_lite-ONNX`](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) | MIT | ~210 MB |
+| Face detection | [`opencv/face_detection_yunet`](https://huggingface.co/opencv/face_detection_yunet) | MIT | ~340 KB |
 | Captioning | [`Salesforce/blip-image-captioning-base`](https://huggingface.co/Salesforce/blip-image-captioning-base) | BSD-3-Clause | ~990 MB |
 | Zero-shot classification | [`openai/clip-vit-base-patch32`](https://huggingface.co/openai/clip-vit-base-patch32) | MIT | ~605 MB |
 
@@ -197,12 +220,26 @@ config :image_vision, :classifier,
   autostart: true
 ```
 
-## Guides
+## Documentation
 
-- [Overview](https://github.com/elixir-image/image_vision/blob/v0.3.0/guides/overview.md) — the four computer-vision task families (classification, detection, segmentation, description), a decision table mapping intent → module, worked recipes per module, and a section on composing tasks (face-aware crops, background swap, visual search, custom-taxonomy moderation)
-- [Classification](https://github.com/elixir-image/image_vision/blob/v0.3.0/guides/classification.md) — classifying images and computing embeddings
-- [Detection](https://github.com/elixir-image/image_vision/blob/v0.3.0/guides/detection.md) — bounding-box object detection
-- [Segmentation](https://github.com/elixir-image/image_vision/blob/v0.3.0/guides/segmentation.md) — promptable and panoptic segmentation
-- [Background removal](https://github.com/elixir-image/image_vision/blob/v0.3.0/guides/background.md) — class-agnostic foreground cutout
-- [Captioning](https://github.com/elixir-image/image_vision/blob/v0.3.0/guides/captioning.md) — natural-language image descriptions
-- [Zero-shot classification](https://github.com/elixir-image/image_vision/blob/v0.3.0/guides/zero_shot.md) — classify against arbitrary labels via CLIP
+* **[Overview](https://hexdocs.pm/image_vision/overview.html)** — the four task families (classification, detection, segmentation, description), a table mapping what you want to the module that does it, worked recipes, and composing tasks (face-aware crops, background swap, visual search, custom-taxonomy moderation).
+
+* **[Classification](https://hexdocs.pm/image_vision/classification.html)** — classifying images and computing embeddings.
+
+* **[Detection](https://hexdocs.pm/image_vision/detection.html)** — bounding-box object detection.
+
+* **[Face detection](https://hexdocs.pm/image_vision/face_detection.html)** — face boxes, landmarks and face-aware crops.
+
+* **[Segmentation](https://hexdocs.pm/image_vision/segmentation.html)** — promptable and panoptic segmentation.
+
+* **[Background removal](https://hexdocs.pm/image_vision/background.html)** — class-agnostic foreground cutout.
+
+* **[Captioning](https://hexdocs.pm/image_vision/captioning.html)** — natural-language image descriptions.
+
+* **[Zero-shot classification](https://hexdocs.pm/image_vision/zero_shot.html)** — classifying against arbitrary labels with CLIP.
+
+The full API documentation is on [HexDocs](https://hexdocs.pm/image_vision).
+
+## License
+
+`image_vision` is licensed under the Apache License 2.0; see [LICENSE.md](https://github.com/elixir-image/image_vision/blob/v0.5.0/LICENSE.md).

@@ -15,9 +15,9 @@
 
 ```elixir
 Mix.install([
-  {:image_vision, "~> 0.2"},
+  {:image_vision, "~> 0.5"},
   {:kino, "~> 0.14"},
-  {:bumblebee, "~> 0.6"},
+  {:bumblebee, "~> 0.7"},
   # Background removal uses an ONNX model via Ortex.
   {:ortex, "~> 0.1"}
 ])
