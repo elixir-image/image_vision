@@ -62,6 +62,10 @@ defmodule Mix.Tasks.ImageVision.DownloadModels do
 
   use Mix.Task
 
+  # Bumblebee is optional. The task calls it only after
+  # `bumblebee_loaded?/0` says it is present.
+  @compile {:no_warn_undefined, Bumblebee}
+
   # Defaults mirror the runtime defaults in
   # `Image.Classification`, `Image.Segmentation`, and `Image.Detection`.
   # Kept here as the single source of truth for the download task —

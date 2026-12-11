@@ -63,6 +63,11 @@ defmodule ImageVision.MixProject do
       {:nx, "~> 0.12"},
       {:exla, "~> 0.12"},
       #
+      # ImageNet normalisation in the Ortex-backed modules
+      # (Image.Segmentation, Image.Background). Bumblebee also depends
+      # on it, but those modules must work without Bumblebee.
+      {:nx_image, "~> 0.1"},
+      #
       # EXLA 0.13.x requires `fine ~> 0.1`, which resolves to fine 0.2.0
       # and fails to compile. Ortex holds Nx below 1.0, so EXLA 1.x
       # (which supports fine 0.2) is out of reach. Remove this cap once

@@ -2,7 +2,6 @@ defmodule ImageVision.Application do
   @moduledoc false
 
   use Application
-  require Logger
 
   @doc false
   def start(_type, _args) do
@@ -33,6 +32,8 @@ defmodule ImageVision.Application do
   defp children(_), do: []
 
   if ImageVision.bumblebee_configured?() do
+    require Logger
+
     defp maybe_start_service({{module, function, args}, start?}, acc) do
       if autostart?(function, start?) do
         start_service(module, function, args, acc)
