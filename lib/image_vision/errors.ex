@@ -113,16 +113,4 @@ defmodule ImageVision.Errors do
        message: "Cannot load the model #{inspect(repo)}: #{detail}"
      )}
   end
-
-  @doc false
-  @spec wrap_vips({:ok, value} | {:error, term()}, atom()) ::
-          {:ok, value} | {:error, Image.Error.t()}
-        when value: term()
-  def wrap_vips({:ok, _value} = result, _operation) do
-    result
-  end
-
-  def wrap_vips({:error, raw}, operation) do
-    {:error, Image.Error.wrap(raw, operation: operation)}
-  end
 end

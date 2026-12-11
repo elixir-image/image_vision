@@ -54,7 +54,6 @@ if ImageVision.ortex_configured?() do
     """
 
     alias Vix.Vips.Image, as: Vimage
-    alias Vix.Vips.Operation
 
     @default_repo "opencv/face_detection_yunet"
     @default_model_file "face_detection_yunet_2023mar.onnx"
@@ -618,9 +617,7 @@ if ImageVision.ortex_configured?() do
     end
 
     defp force_resize(image) do
-      image
-      |> Operation.thumbnail_image(@input_size, height: @input_size, size: :VIPS_SIZE_FORCE)
-      |> ImageVision.Errors.wrap_vips(:thumbnail_image)
+      Image.thumbnail(image, @input_size, height: @input_size, resize: :force)
     end
 
     # YuNet 2023-March emits 12 output tensors in a fixed

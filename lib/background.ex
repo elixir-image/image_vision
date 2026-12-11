@@ -48,7 +48,6 @@ if ImageVision.ortex_configured?() do
     """
 
     alias Vix.Vips.Image, as: Vimage
-    alias Vix.Vips.Operation
 
     @default_repo "onnx-community/BiRefNet_lite-ONNX"
     @default_model_file "onnx/model.onnx"
@@ -267,9 +266,7 @@ if ImageVision.ortex_configured?() do
     end
 
     defp force_resize(image) do
-      image
-      |> Operation.thumbnail_image(@input_size, height: @input_size, size: :VIPS_SIZE_FORCE)
-      |> ImageVision.Errors.wrap_vips(:thumbnail_image)
+      Image.thumbnail(image, @input_size, height: @input_size, resize: :force)
     end
 
     # Squeeze [1, 1, H, W] → [H, W], apply sigmoid, scale to [0, 255] u8,

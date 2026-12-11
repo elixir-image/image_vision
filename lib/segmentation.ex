@@ -64,7 +64,6 @@ if ImageVision.ortex_configured?() do
     """
 
     alias Vix.Vips.Image, as: Vimage
-    alias Vix.Vips.Operation
 
     # --- SAM 2 defaults -------------------------------------------------
 
@@ -1078,9 +1077,7 @@ if ImageVision.ortex_configured?() do
     end
 
     defp scale_alpha(mask, opacity) do
-      mask
-      |> Operation.linear([opacity / 255.0], [0.0])
-      |> ImageVision.Errors.wrap_vips(:linear)
+      Image.Math.multiply(mask, opacity / 255.0)
     end
   end
 end
