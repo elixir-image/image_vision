@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Weekly, so a new release of a dependency that breaks image_vision
+  # fails the dependencies job below between pushes.
+  schedule:
+    - cron: "0 6 * * 1"
 
 env:
   MIX_ENV: test
@@ -21,36 +25,42 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Every row pins the latest patch of its Elixir minor and its OTP
+          # major, verified against the release tags. Bump every row that
+          # uses a version in the same change, never one at a time.
+
           # Elixir 1.17 — supports OTP 26–27
-          - elixir: "1.17-otp-26"
-            otp: "26"
-          - elixir: "1.17-otp-27"
-            otp: "27"
+          - elixir: "1.17.3-otp-26"
+            otp: "26.2.5.21"
+          - elixir: "1.17.3-otp-27"
+            otp: "27.3.4.21"
 
           # Elixir 1.18 — supports OTP 26–27
-          - elixir: "1.18-otp-26"
-            otp: "26"
-          - elixir: "1.18-otp-27"
-            otp: "27"
+          - elixir: "1.18.6-otp-26"
+            otp: "26.2.5.21"
+          - elixir: "1.18.6-otp-27"
+            otp: "27.3.4.21"
 
           # Elixir 1.19 — supports OTP 26–28
-          - elixir: "1.19-otp-26"
-            otp: "26"
-          - elixir: "1.19-otp-27"
-            otp: "27"
-          - elixir: "1.19-otp-28"
-            otp: "28"
+          - elixir: "1.19.7-otp-26"
+            otp: "26.2.5.21"
+          - elixir: "1.19.7-otp-27"
+            otp: "27.3.4.21"
+          - elixir: "1.19.7-otp-28"
+            otp: "28.5.0.10"
 
-          # Elixir 1.20 — supports OTP 27–28
-          - elixir: "1.20.0-rc.4-otp-27"
-            otp: "27"
-          - elixir: "1.20.0-rc.4-otp-28"
-            otp: "28"
+          # Elixir 1.20 — supports OTP 27–29
+          - elixir: "1.20.5-otp-27"
+            otp: "27.3.4.21"
+          - elixir: "1.20.5-otp-28"
+            otp: "28.5.0.10"
+          - elixir: "1.20.5-otp-29"
+            otp: "29.2"
             lint: true
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set up Elixir
         uses: erlef/setup-beam@v1
@@ -59,7 +69,7 @@ jobs:
           otp-version: ${{ matrix.otp }}
 
       - name: Restore dependency cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             deps
@@ -75,6 +85,10 @@ jobs:
         if: matrix.lint
         run: mix format --check-formatted
 
+      - name: Run credo
+        if: matrix.lint
+        run: mix credo --strict
+
       - name: Compile (warnings as errors)
         run: mix compile --warnings-as-errors
 
@@ -83,12 +97,12 @@ jobs:
 
       - name: Restore model cache
         if: matrix.lint
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cache/image_vision
             ~/.cache/bumblebee
-          key: models-v1-${{ hashFiles('lib/detection.ex', 'lib/segmentation.ex', 'lib/classification.ex') }}
+          key: models-v1-${{ hashFiles('lib/*.ex') }}
 
       - name: Run ML tests
         if: matrix.lint
@@ -99,15 +113,9 @@ jobs:
         if: matrix.lint
         run: mix hex.build
 
-      - name: Generate docs
-        if: matrix.lint
-        env:
-          MIX_ENV: release
-        run: mix docs
-
       - name: Restore PLT cache
         if: matrix.lint
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: _build/dev/dialyxir_*
           key: plt-${{ matrix.elixir }}-${{ matrix.otp }}-${{ hashFiles('mix.lock') }}
@@ -119,3 +127,56 @@ jobs:
         env:
           MIX_ENV: dev
         run: mix dialyzer
+
+      - name: Check docs
+        if: matrix.lint
+        env:
+          MIX_ENV: release
+        run: mix docs --warnings-as-errors
+
+  # The test rows run the committed lock, but a consumer resolves the
+  # newest versions the requirements allow. This job runs the whole
+  # suite, ML tests included, on fresh dependencies on the lint row's
+  # toolchain. Dependencies are not cached: resolving afresh is the
+  # point. Model weights are, since they do not depend on the lock.
+  dependencies:
+    name: "Dependencies: latest"
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - elixir: "1.20.5-otp-29"
+            otp: "29.2"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+
+      - name: Resolve dependencies afresh
+        run: |
+          mix deps.unlock --all
+          mix deps.get
+          grep -E '"(image|nx|exla|fine|bumblebee|ortex)"' mix.lock
+
+      - name: Compile (warnings as errors)
+        run: mix compile --warnings-as-errors
+
+      - name: Restore model cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/image_vision
+            ~/.cache/bumblebee
+          key: models-v1-${{ hashFiles('lib/*.ex') }}
+
+      - name: Run tests
+        run: mix test --include ml
+        timeout-minutes: 30
