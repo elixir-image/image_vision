@@ -537,18 +537,11 @@ if ImageVision.ortex_configured?() do
     # --- Private: model loading -----------------------------------------
 
     defp load_model(repo, filename) do
-      key = {__MODULE__, repo, filename}
-
-      case :persistent_term.get(key, nil) do
-        nil ->
-          path = ImageVision.ModelCache.fetch!(repo, filename)
-          model = Ortex.load(path)
-          :persistent_term.put(key, model)
-          model
-
-        model ->
-          model
-      end
+      ImageVision.ModelRegistry.fetch({__MODULE__, repo, filename}, fn ->
+        repo
+        |> ImageVision.ModelCache.fetch!(filename)
+        |> Ortex.load()
+      end)
     end
 
     # --- Private: SAM 2 pre/encode/decode -------------------------------
@@ -707,22 +700,18 @@ if ImageVision.ortex_configured?() do
       end
     end
 
-    # Loads id2label from config.json; cached in :persistent_term.
+    # Loads id2label from config.json; kept in ImageVision.ModelRegistry.
     defp load_detr_labels(repo) do
-      key = {__MODULE__, :labels, repo}
+      ImageVision.ModelRegistry.fetch({__MODULE__, :labels, repo}, fn ->
+        read_detr_labels(repo)
+      end)
+    end
 
-      case :persistent_term.get(key, nil) do
-        nil ->
-          path = ImageVision.ModelCache.fetch!(repo, @detr_config_file)
-          {:ok, raw} = File.read(path)
-          config = :json.decode(raw)
-          labels = Map.get(config, "id2label", %{})
-          :persistent_term.put(key, labels)
-          labels
-
-        labels ->
-          labels
-      end
+    defp read_detr_labels(repo) do
+      path = ImageVision.ModelCache.fetch!(repo, @detr_config_file)
+      {:ok, raw} = File.read(path)
+      config = :json.decode(raw)
+      Map.get(config, "id2label", %{})
     end
 
     # Converts raw DETR-panoptic outputs into a list of segments.

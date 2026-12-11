@@ -9,8 +9,9 @@ defmodule Image.DetectionTest do
           |> File.read!()
           |> :json.decode()
 
-  # RT-DETR loads lazily on first call via :persistent_term — no supervised
-  # process required, but the first test in the suite will pay the load cost.
+  # RT-DETR loads lazily on first call and is kept in
+  # ImageVision.ModelRegistry — no serving required, but the first test in
+  # the suite will pay the load cost.
 
   describe "detect/2" do
     test "returns a list of detections for every corpus image" do

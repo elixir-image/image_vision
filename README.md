@@ -197,6 +197,22 @@ ONNX model weights are cached in a per-user directory by default (`~/.cache/imag
 config :image_vision, :cache_dir, "/var/lib/my_app/models"
 ```
 
+### Loaded models
+
+Each task loads its model on first use and keeps it in `ImageVision.ModelRegistry`, a process the `:image_vision` application starts and supervises. To own that process yourself, set the dependency to `runtime: false` and add the registry to your own supervision tree:
+
+```elixir
+# mix.exs
+{:image_vision, "~> 0.5", runtime: false}
+
+# application.ex
+children = [
+  ImageVision.ModelRegistry
+]
+```
+
+With `runtime: false`, the servings described below are not autostarted either; add the ones you use to the same `children` list.
+
 ### Classification serving
 
 `Image.Classification` runs a supervised [Bumblebee](https://hex.pm/packages/bumblebee) serving. It does not autostart by default. Start it in your application's supervision tree:

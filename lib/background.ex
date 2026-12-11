@@ -159,18 +159,11 @@ if ImageVision.ortex_configured?() do
     # --- Private --------------------------------------------------------
 
     defp load_model(repo, model_file) do
-      key = {__MODULE__, repo, model_file}
-
-      case :persistent_term.get(key, nil) do
-        nil ->
-          path = ImageVision.ModelCache.fetch!(repo, model_file)
-          model = Ortex.load(path)
-          :persistent_term.put(key, model)
-          model
-
-        model ->
-          model
-      end
+      ImageVision.ModelRegistry.fetch({__MODULE__, repo, model_file}, fn ->
+        repo
+        |> ImageVision.ModelCache.fetch!(model_file)
+        |> Ortex.load()
+      end)
     end
 
     # Resize to @input_size × @input_size (ignoring aspect — BiRefNet is

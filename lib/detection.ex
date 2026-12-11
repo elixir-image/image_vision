@@ -258,18 +258,11 @@ if ImageVision.ortex_configured?() do
     # --- Internal: model loading + preprocessing + post-processing ---
 
     defp load_model(repo, filename) do
-      key = {__MODULE__, repo, filename}
-
-      case :persistent_term.get(key, nil) do
-        nil ->
-          path = ImageVision.ModelCache.fetch!(repo, filename)
-          model = Ortex.load(path)
-          :persistent_term.put(key, model)
-          model
-
-        model ->
-          model
-      end
+      ImageVision.ModelRegistry.fetch({__MODULE__, repo, filename}, fn ->
+        repo
+        |> ImageVision.ModelCache.fetch!(filename)
+        |> Ortex.load()
+      end)
     end
 
     # Prepares an image for RT-DETR: resize so the longest edge is

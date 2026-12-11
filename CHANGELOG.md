@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.0] Unreleased
+
+### Added
+
+* `ImageVision.ModelRegistry` keeps loaded models in a supervised ETS table, replacing lazy `:persistent_term` writes. A host can own it with `runtime: false`.
+
 ## [0.5.0] 2026-12-11
 
 ### Breaking changes

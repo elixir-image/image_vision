@@ -7,16 +7,16 @@ defmodule ImageVision.Application do
   @doc false
   def start(_type, _args) do
     Supervisor.start_link(
-      children(Code.ensure_loaded?(Bumblebee)),
+      [ImageVision.ModelRegistry | children(Code.ensure_loaded?(Bumblebee))],
       strategy: :one_for_one,
       name: ImageVision.Supervisor
     )
   end
 
-  # When Bumblebee is available, wire the classification service into
-  # the supervision tree based on its `autostart:` config in
-  # `:image_vision`. Segmentation and detection use Ortex, which loads
-  # models lazily on first call — no supervised process needed.
+  # `ImageVision.ModelRegistry` always runs: every task keeps its
+  # loaded models there. When Bumblebee is available, the servings are
+  # also wired into the supervision tree according to their
+  # `autostart:` config in `:image_vision`.
   if ImageVision.bumblebee_configured?() do
     @services [
       {{Image.Classification, :classifier, []}, false},

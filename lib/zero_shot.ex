@@ -188,11 +188,10 @@ if ImageVision.bumblebee_configured?() do
 
     @spec similarity(Vimage.t(), Vimage.t(), Keyword.t()) :: float()
     def similarity(%Vimage{} = image1, %Vimage{} = image2, options \\ []) do
-      {_model_info, featurizer, _tokenizer, _predict_fn, image_embed_fn, _text_embed_fn} =
-        load_clip(options)
+      clip = load_clip(options)
 
-      e1 = image_embed_fn.(image1, featurizer)
-      e2 = image_embed_fn.(image2, featurizer)
+      e1 = image_embedding(image1, clip)
+      e2 = image_embedding(image2, clip)
 
       Nx.dot(l2_normalize(e1), l2_normalize(e2)) |> Nx.to_number()
     end
@@ -202,7 +201,7 @@ if ImageVision.bumblebee_configured?() do
     defp predict_probabilities(image, labels, options) do
       template = Keyword.get(options, :template, @default_template)
 
-      {model_info, featurizer, tokenizer, predict_fn, _image_embed_fn, _text_embed_fn} =
+      %{params: params, featurizer: featurizer, tokenizer: tokenizer, predict_fn: predict_fn} =
         load_clip(options)
 
       prompts = apply_template(labels, template)
@@ -212,7 +211,7 @@ if ImageVision.bumblebee_configured?() do
 
       inputs = Map.merge(text_inputs, pixel_inputs)
 
-      outputs = predict_fn.(model_info.params, inputs)
+      outputs = predict_fn.(params, inputs)
 
       outputs.logits_per_image
       |> Nx.squeeze(axes: [0])
@@ -226,63 +225,47 @@ if ImageVision.bumblebee_configured?() do
       Enum.map(labels, &String.replace(template, "{label}", &1))
     end
 
-    # Cache CLIP model_info, featurizer, tokenizer, and JIT-compiled
-    # predict functions in :persistent_term keyed by repo. First call
-    # downloads + compiles (slow); subsequent calls reuse everything.
+    # Keep the CLIP params, featurizer, tokenizer and JIT-compiled
+    # predict function in ImageVision.ModelRegistry keyed by repo. First
+    # call downloads + compiles (slow); subsequent calls reuse everything.
+    # Only these are kept, not the Axon graph in `model_info.model` or
+    # closures over it: every registry read copies the entry, and the
+    # graph alone is several megabytes.
     defp load_clip(options) do
       repo = Keyword.get(options, :repo, @default_repo)
-      key = {__MODULE__, repo}
+      ImageVision.ModelRegistry.fetch({__MODULE__, repo}, fn -> build_clip(repo) end)
+    end
 
-      case :persistent_term.get(key, nil) do
-        nil ->
-          {:ok, model_info} = Bumblebee.load_model({:hf, repo})
-          {:ok, featurizer} = Bumblebee.load_featurizer({:hf, repo})
-          {:ok, tokenizer} = Bumblebee.load_tokenizer({:hf, repo})
+    defp build_clip(repo) do
+      {:ok, model_info} = Bumblebee.load_model({:hf, repo})
+      {:ok, featurizer} = Bumblebee.load_featurizer({:hf, repo})
+      {:ok, tokenizer} = Bumblebee.load_tokenizer({:hf, repo})
 
-          {_init_fn, predict_fn} = Axon.build(model_info.model)
+      {_init_fn, predict_fn} = Axon.build(model_info.model)
 
-          predict_fn = maybe_jit(predict_fn)
+      %{
+        params: model_info.params,
+        featurizer: featurizer,
+        tokenizer: tokenizer,
+        predict_fn: maybe_jit(predict_fn)
+      }
+    end
 
-          image_embed_fn = fn image, feat ->
-            inputs = Bumblebee.apply_featurizer(feat, [image_to_stb(image)])
+    defp image_embedding(image, clip) do
+      %{params: params, featurizer: featurizer, predict_fn: predict_fn} = clip
+      inputs = Bumblebee.apply_featurizer(featurizer, [image_to_stb(image)])
 
-            outputs =
-              predict_fn.(
-                model_info.params,
-                Map.merge(inputs, %{
-                  "input_ids" => Nx.tensor([[0]], type: :u32),
-                  "attention_mask" => Nx.tensor([[1]], type: :u32)
-                })
-              )
+      outputs =
+        predict_fn.(
+          params,
+          Map.merge(inputs, %{
+            "input_ids" => Nx.tensor([[0]], type: :u32),
+            "attention_mask" => Nx.tensor([[1]], type: :u32)
+          })
+        )
 
-            outputs.image_embedding |> Nx.squeeze(axes: [0])
-          end
-
-          text_embed_fn = fn texts, tok, feat ->
-            inputs = Bumblebee.apply_tokenizer(tok, texts)
-
-            zero_image =
-              Nx.broadcast(
-                Nx.tensor(0.0, type: :f32),
-                {1, feat.size, feat.size, 3}
-              )
-
-            outputs =
-              predict_fn.(
-                model_info.params,
-                Map.merge(inputs, %{"pixel_values" => zero_image})
-              )
-
-            outputs.text_embedding
-          end
-
-          cached = {model_info, featurizer, tokenizer, predict_fn, image_embed_fn, text_embed_fn}
-          :persistent_term.put(key, cached)
-          cached
-
-        cached ->
-          cached
-      end
+      outputs.image_embedding
+      |> Nx.squeeze(axes: [0])
     end
 
     defp maybe_jit(fun) do

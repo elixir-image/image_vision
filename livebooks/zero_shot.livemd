@@ -15,8 +15,9 @@
 Mix.install([
   {:image_vision, "~> 0.5"},
   {:kino, "~> 0.14"},
-  # Zero-shot uses a Bumblebee CLIP model directly via the persistent_term
-  # cache. No serving config needed — first call loads the model lazily.
+  # Zero-shot uses a Bumblebee CLIP model directly, kept in
+  # ImageVision.ModelRegistry. No serving config needed — first call loads
+  # the model lazily.
   {:bumblebee, "~> 0.7"},
   {:nx, "~> 0.12"},
   {:exla, "~> 0.12"}

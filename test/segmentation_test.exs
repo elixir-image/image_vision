@@ -9,8 +9,9 @@ defmodule Image.SegmentationTest do
           |> File.read!()
           |> :json.decode()
 
-  # SAM 2 and DETR-panoptic both load on first call via :persistent_term;
-  # no supervised process is needed. Models are heavy so we load lazily.
+  # SAM 2 and DETR-panoptic both load on first call and are kept in
+  # ImageVision.ModelRegistry; no serving is needed. Models are heavy so
+  # we load lazily.
 
   describe "segment/2 — SAM 2 promptable segmentation" do
     test "returns a mask and score for every corpus image" do
