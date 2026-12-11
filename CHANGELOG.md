@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.6.0] Unreleased
+## [0.6.0] 2026-12-11
 
 ### Breaking changes
 
@@ -13,6 +13,12 @@
 * A bang variant of every public function (`detect!/2`, `segment!/2`, `labels!/2`, …) that returns the value or raises `Image.Error`.
 
 * `ImageVision.ModelRegistry` keeps loaded models in a supervised ETS table, replacing lazy `:persistent_term` writes. A host can own it with `runtime: false`.
+
+* `mix image_vision.download_models --face` pre-downloads the YuNet face detection model, and a run with no flags now includes it.
+
+### Changed
+
+* Requires `image` 1.1.
 
 ### Fixed
 
