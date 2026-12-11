@@ -735,7 +735,7 @@ if ImageVision.ortex_configured?() do
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb),
            {:ok, resized} <- fit_resize(srgb),
            {:ok, letterboxed} <- letterbox(resized),
-           {:ok, tensor} <- Image.to_nx(letterboxed, backend: Nx.BinaryBackend) do
+           {:ok, tensor} <- Image.to_nx(letterboxed) do
         tensor =
           tensor
           |> Nx.as_type(:f32)

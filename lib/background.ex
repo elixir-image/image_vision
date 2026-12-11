@@ -195,7 +195,7 @@ if ImageVision.ortex_configured?() do
            {:ok, tensor} <- preprocess(image),
            {:ok, {logits}} <- ImageVision.Onnx.run(model, tensor) do
         logits
-        |> Nx.backend_transfer(Nx.BinaryBackend)
+        |> Nx.backend_transfer(Nx.default_backend())
         |> postprocess(Image.width(image), Image.height(image))
       end
     end
@@ -252,7 +252,7 @@ if ImageVision.ortex_configured?() do
       with {:ok, flat} <- Image.flatten(image),
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb),
            {:ok, resized} <- force_resize(srgb),
-           {:ok, tensor} <- Image.to_nx(resized, backend: Nx.BinaryBackend) do
+           {:ok, tensor} <- Image.to_nx(resized) do
         tensor =
           tensor
           |> Nx.as_type(:f32)

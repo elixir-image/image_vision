@@ -464,8 +464,8 @@ if ImageVision.ortex_configured?() do
            {:ok, id2label} <- load_detr_labels(repo),
            {:ok, batch} <- detr_preprocess(image),
            {:ok, {logits, _pred_boxes, pred_masks}} <- ImageVision.Onnx.run(model, batch) do
-        logits = Nx.backend_transfer(logits, Nx.BinaryBackend)
-        pred_masks = Nx.backend_transfer(pred_masks, Nx.BinaryBackend)
+        logits = Nx.backend_transfer(logits, Nx.default_backend())
+        pred_masks = Nx.backend_transfer(pred_masks, Nx.default_backend())
 
         detr_postprocess(logits, pred_masks, id2label,
           orig_w: Image.width(image),
@@ -752,7 +752,7 @@ if ImageVision.ortex_configured?() do
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb),
            {:ok, resized} <- Image.thumbnail(srgb, @sam_input_size),
            {:ok, padded} <- Image.embed(resized, @sam_input_size, @sam_input_size, x: 0, y: 0),
-           {:ok, tensor} <- Image.to_nx(padded, backend: Nx.BinaryBackend) do
+           {:ok, tensor} <- Image.to_nx(padded) do
         {:ok, {normalize(tensor), Image.width(resized), Image.height(resized)}}
       end
     end
@@ -854,8 +854,8 @@ if ImageVision.ortex_configured?() do
       with {:ok, {masks, iou_predictions}} <- ImageVision.Onnx.run(decoder, inputs) do
         {:ok,
          {
-           Nx.backend_transfer(masks, Nx.BinaryBackend),
-           Nx.backend_transfer(iou_predictions, Nx.BinaryBackend)
+           Nx.backend_transfer(masks, Nx.default_backend()),
+           Nx.backend_transfer(iou_predictions, Nx.default_backend())
          }}
       end
     end
@@ -932,7 +932,7 @@ if ImageVision.ortex_configured?() do
       with {:ok, flat} <- Image.flatten(image),
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb),
            {:ok, resized} <- Image.thumbnail(srgb, target_w, height: target_h),
-           {:ok, tensor} <- Image.to_nx(resized, backend: Nx.BinaryBackend) do
+           {:ok, tensor} <- Image.to_nx(resized) do
         pixel_mask = Nx.broadcast(Nx.tensor(1, type: :s64), {1, 64, 64})
         {:ok, {normalize(tensor), pixel_mask}}
       end

@@ -190,6 +190,16 @@ All models are permissively licensed. Weights are downloaded automatically on fi
 
 ## Configuration
 
+### Tensor backend
+
+Images are converted to tensors, and model outputs post-processed, on Nx's default backend. Set it to EXLA, which `image_vision` already depends on, in `config/config.exs`:
+
+```elixir
+config :nx, default_backend: EXLA.Backend
+```
+
+Without it, Nx uses its pure-Elixir `Nx.BinaryBackend`, and the tensor work around each model call runs far slower: a face detection pass takes about 400 ms instead of 30 ms.
+
 ### Model cache
 
 ONNX model weights are cached in a per-user directory by default (`~/.cache/image_vision` on Linux, `~/Library/Caches/image_vision` on macOS). Override in `config/runtime.exs`:

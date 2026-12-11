@@ -422,7 +422,7 @@ if ImageVision.ortex_configured?() do
            {:ok, srgb} <- Image.to_colorspace(flattened, :srgb),
            {:ok, resized} <- Image.thumbnail(srgb, @input_size),
            {:ok, padded} <- Image.embed(resized, @input_size, @input_size, x: 0, y: 0),
-           {:ok, tensor} <- Image.to_nx(padded, backend: Nx.BinaryBackend) do
+           {:ok, tensor} <- Image.to_nx(padded) do
         tensor =
           tensor
           |> Nx.as_type(:f32)
@@ -452,10 +452,10 @@ if ImageVision.ortex_configured?() do
 
       scores =
         logits[0]
-        |> Nx.backend_transfer(Nx.BinaryBackend)
+        |> Nx.backend_transfer(Nx.default_backend())
         |> Nx.sigmoid()
 
-      boxes = pred_boxes[0] |> Nx.backend_transfer(Nx.BinaryBackend)
+      boxes = Nx.backend_transfer(pred_boxes[0], Nx.default_backend())
 
       best_class = Nx.argmax(scores, axis: 1)
       best_score = Nx.reduce_max(scores, axes: [1])
