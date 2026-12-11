@@ -2,10 +2,6 @@
 
 The work planned for `image_vision`. Design documents are under [plans/](plans/).
 
-## Open
-
-* [ ] **Pre-download the face detection model** — `mix image_vision.download_models` has no flag for the YuNet model used by `Image.FaceDetection`.
-
 ## In progress
 
 * [ ] **Return errors instead of raising** — every public function returns `{:ok, _} | {:error, %Image.Error{}}` and has a bang variant. Unreleased; ships in 0.6.0, and image_plug needs a matching change.
@@ -21,6 +17,8 @@ The work planned for `image_vision`. Design documents are under [plans/](plans/)
 * [ ] **Aesthetic-quality scoring** — rate composition, sharpness and exposure to pick the best frame or variant. Waiting for a NIMA or MUSIQ variant with a clean ONNX export and a permissive licence.
 
 ## Done
+
+* [x] **Pre-download the face detection model** — `mix image_vision.download_models --face` fetches YuNet, and a bare run includes it. 2026-12-11.
 
 * [x] **Check the build without optional dependencies in CI** — the `optional-deps` job builds image_vision as a path dependency with Ortex only, Bumblebee only and neither, failing on warnings or the wrong task modules. 2026-12-11.
 

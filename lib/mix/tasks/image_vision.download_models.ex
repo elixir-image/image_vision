@@ -3,12 +3,13 @@ defmodule Mix.Tasks.ImageVision.DownloadModels do
 
   @moduledoc """
   Pre-downloads the default models used by `Image.Classification`,
-  `Image.Segmentation`, `Image.Detection`, `Image.Background`,
-  `Image.Captioning`, and `Image.ZeroShot` so that first-call latency
-  is eliminated and the application can run fully offline.
+  `Image.Segmentation`, `Image.Detection`, `Image.FaceDetection`,
+  `Image.Background`, `Image.Captioning`, and `Image.ZeroShot` so that
+  first-call latency is eliminated and the application can run fully
+  offline.
 
   By default, every category's models are fetched. Pass one or more
-  of `--classify`, `--segment`, `--detect`, `--background`,
+  of `--classify`, `--segment`, `--detect`, `--face`, `--background`,
   `--caption`, `--zero-shot` to limit the scope. Any category whose
   optional dependency is not loaded is skipped with a notice rather
   than treated as an error.
@@ -24,6 +25,7 @@ defmodule Mix.Tasks.ImageVision.DownloadModels do
       mix image_vision.download_models
       mix image_vision.download_models --classify
       mix image_vision.download_models --segment --detect
+      mix image_vision.download_models --face
       mix image_vision.download_models --background --caption --zero-shot
 
   ## Configuration
@@ -49,6 +51,9 @@ defmodule Mix.Tasks.ImageVision.DownloadModels do
   * `--detect` downloads the RT-DETR ONNX weights. Requires
     `:ortex`.
 
+  * `--face` downloads the YuNet ONNX weights for face detection.
+    Requires `:ortex`.
+
   * `--background` downloads the BiRefNet lite ONNX weights for
     background removal. Requires `:ortex`.
 
@@ -66,8 +71,7 @@ defmodule Mix.Tasks.ImageVision.DownloadModels do
   # `bumblebee_loaded?/0` says it is present.
   @compile {:no_warn_undefined, Bumblebee}
 
-  # Defaults mirror the runtime defaults in
-  # `Image.Classification`, `Image.Segmentation`, and `Image.Detection`.
+  # Defaults mirror the runtime defaults in the task modules.
   # Kept here as the single source of truth for the download task —
   # the runtime modules carry their own copy because they are gated
   # on optional deps and may not be compiled.
@@ -80,6 +84,9 @@ defmodule Mix.Tasks.ImageVision.DownloadModels do
 
   @rtdetr_repo "onnx-community/rtdetr_r50vd"
   @rtdetr_files ["onnx/model.onnx"]
+
+  @yunet_repo "opencv/face_detection_yunet"
+  @yunet_files ["face_detection_yunet_2023mar.onnx"]
 
   @birefnet_repo "onnx-community/BiRefNet_lite-ONNX"
   @birefnet_files ["onnx/model.onnx"]
@@ -95,6 +102,7 @@ defmodule Mix.Tasks.ImageVision.DownloadModels do
     classify: :boolean,
     segment: :boolean,
     detect: :boolean,
+    face: :boolean,
     background: :boolean,
     caption: :boolean,
     zero_shot: :boolean
@@ -106,7 +114,7 @@ defmodule Mix.Tasks.ImageVision.DownloadModels do
 
     categories =
       case Enum.filter(options, fn {_k, v} -> v end) do
-        [] -> [:classify, :segment, :detect, :background, :caption, :zero_shot]
+        [] -> [:classify, :segment, :detect, :face, :background, :caption, :zero_shot]
         selected -> Enum.map(selected, fn {k, _} -> k end)
       end
 
@@ -171,6 +179,17 @@ defmodule Mix.Tasks.ImageVision.DownloadModels do
 
     if ortex_loaded?() do
       Enum.each(@rtdetr_files, &fetch_onnx(@rtdetr_repo, &1))
+    else
+      Mix.shell().info("  skipped — :ortex dependency not loaded")
+    end
+  end
+
+  defp download(:face) do
+    Mix.shell().info("")
+    Mix.shell().info("[face detection]")
+
+    if ortex_loaded?() do
+      Enum.each(@yunet_files, &fetch_onnx(@yunet_repo, &1))
     else
       Mix.shell().info("  skipped — :ortex dependency not loaded")
     end

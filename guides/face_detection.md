@@ -91,6 +91,12 @@ Model weights are downloaded on first call and cached. Configure the cache direc
 config :image_vision, :cache_dir, "/path/to/cache"
 ```
 
+To pre-download the model, for example before deploying to a host without network access:
+
+```bash
+mix image_vision.download_models --face
+```
+
 ## Using a different model
 
 `detect/2` accepts `:repo` and `:model_file` to swap in a different YuNet ONNX export:

@@ -146,7 +146,7 @@ To pre-download all default models before first use (recommended for production 
 mix image_vision.download_models
 ```
 
-Pass `--classify`, `--detect`, `--segment`, `--background`, `--caption`, or `--zero-shot` to limit scope.
+Pass `--classify`, `--detect`, `--face`, `--segment`, `--background`, `--caption`, or `--zero-shot` to limit scope.
 
 ### Livebook Desktop
 
