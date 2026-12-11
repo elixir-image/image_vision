@@ -58,6 +58,7 @@ if ImageVision.ortex_configured?() do
     """
 
     alias Vix.Vips.Image, as: Vimage
+    alias Vix.Vips.Operation
 
     # --- SAM 2 defaults -------------------------------------------------
 
@@ -344,7 +345,7 @@ if ImageVision.ortex_configured?() do
       # masks_raw: [1, 3, 256, 256]; upscale each to original image size
       if multimask do
         Enum.map(0..2, fn i ->
-          score = masks_raw |> then(fn _ -> Nx.to_number(iou_preds[0][i]) end)
+          score = Nx.to_number(iou_preds[0][i])
           mask_tensor = masks_raw[0][i]
           mask = sam_mask_to_image(mask_tensor, orig_w, orig_h, resized_w, resized_h)
           %{score: score, mask: mask}
@@ -786,7 +787,7 @@ if ImageVision.ortex_configured?() do
 
       # Scale mask values by the desired opacity fraction (linear: out = in * a + b).
       with {:ok, scaled_alpha} <-
-             Vix.Vips.Operation.linear(mask, [opacity / 255.0], [0.0]),
+             Operation.linear(mask, [opacity / 255.0], [0.0]),
            {:ok, color_layer} <- Image.new(w, h, color: [r, g, b]),
            {:ok, overlay} <- Image.add_alpha(color_layer, scaled_alpha) do
         Image.compose(base, overlay)

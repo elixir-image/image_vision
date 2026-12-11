@@ -251,7 +251,7 @@ if ImageVision.bumblebee_configured?() do
     @doc false
     def serving(model, model_options, featurizer, featurizer_options, batch_size) do
       with {:ok, model_info} <- Bumblebee.load_model(model, model_options),
-           {:ok, featurizer} = Bumblebee.load_featurizer(featurizer, featurizer_options) do
+           {:ok, featurizer} <- Bumblebee.load_featurizer(featurizer, featurizer_options) do
         Bumblebee.Vision.image_classification(model_info, featurizer,
           compile: [batch_size: batch_size],
           defn_options: defn_options()
@@ -262,7 +262,7 @@ if ImageVision.bumblebee_configured?() do
     @doc false
     def embedding_serving(model, model_options, featurizer, featurizer_options, batch_size) do
       with {:ok, model_info} <- Bumblebee.load_model(model, model_options),
-           {:ok, featurizer} = Bumblebee.load_featurizer(featurizer, featurizer_options) do
+           {:ok, featurizer} <- Bumblebee.load_featurizer(featurizer, featurizer_options) do
         Bumblebee.Vision.image_embedding(model_info, featurizer,
           compile: [batch_size: batch_size],
           defn_options: defn_options()

@@ -44,6 +44,7 @@ if ImageVision.ortex_configured?() do
     """
 
     alias Vix.Vips.Image, as: Vimage
+    alias Vix.Vips.Operation
 
     @default_repo "onnx-community/BiRefNet_lite-ONNX"
     @default_model_file "onnx/model.onnx"
@@ -179,7 +180,7 @@ if ImageVision.ortex_configured?() do
       flat = image |> Image.flatten!() |> Image.to_colorspace!(:srgb)
 
       {:ok, resized} =
-        Vix.Vips.Operation.thumbnail_image(flat, @input_size,
+        Operation.thumbnail_image(flat, @input_size,
           height: @input_size,
           size: :VIPS_SIZE_FORCE
         )

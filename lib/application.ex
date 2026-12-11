@@ -25,25 +25,33 @@ defmodule ImageVision.Application do
     ]
 
     defp children(true) do
-      Enum.reduce(@services, [], fn {{module, function, args}, start?}, acc ->
-        if autostart?(function, start?) do
-          case apply(module, function, args) do
-            {:error, reason} ->
-              Logger.warning("Cannot autostart #{inspect(function)}. Error: #{inspect(reason)}")
-              acc
-
-            server ->
-              [server | acc]
-          end
-        else
-          acc
-        end
-      end)
+      Enum.reduce(@services, [], &maybe_start_service/2)
     end
   end
 
   # When Bumblebee is not available, no children are started.
   defp children(_), do: []
+
+  if ImageVision.bumblebee_configured?() do
+    defp maybe_start_service({{module, function, args}, start?}, acc) do
+      if autostart?(function, start?) do
+        start_service(module, function, args, acc)
+      else
+        acc
+      end
+    end
+
+    defp start_service(module, function, args, acc) do
+      case apply(module, function, args) do
+        {:error, reason} ->
+          Logger.warning("Cannot autostart #{inspect(function)}. Error: #{inspect(reason)}")
+          acc
+
+        server ->
+          [server | acc]
+      end
+    end
+  end
 
   @doc false
   def autostart?(service, start?) do

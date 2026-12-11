@@ -53,3 +53,6 @@ mise.toml
 CLAUDE.md
 .claude/
 
+
+# Session context
+CLAUDE.local.md

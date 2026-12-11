@@ -26,10 +26,10 @@ defmodule Image.SegmentationTest do
         assert is_float(score), "score should be float for #{entry["file"]}"
         assert score >= 0.0 and score <= 1.0
 
-        assert Vix.Vips.Image.width(mask) == entry["width"],
+        assert Image.width(mask) == entry["width"],
                "mask width mismatch for #{entry["file"]}"
 
-        assert Vix.Vips.Image.height(mask) == entry["height"],
+        assert Image.height(mask) == entry["height"],
                "mask height mismatch for #{entry["file"]}"
       end
     end
@@ -107,8 +107,8 @@ defmodule Image.SegmentationTest do
       for %{label: label, mask: mask} <- segments do
         assert is_binary(label), "label should be a string, got #{inspect(label)}"
 
-        assert Vix.Vips.Image.width(mask) == entry["width"]
-        assert Vix.Vips.Image.height(mask) == entry["height"]
+        assert Image.width(mask) == entry["width"]
+        assert Image.height(mask) == entry["height"]
       end
     end
 

@@ -50,6 +50,7 @@ if ImageVision.ortex_configured?() do
     """
 
     alias Vix.Vips.Image, as: Vimage
+    alias Vix.Vips.Operation
 
     @default_repo "opencv/face_detection_yunet"
     @default_model_file "face_detection_yunet_2023mar.onnx"
@@ -306,20 +307,12 @@ if ImageVision.ortex_configured?() do
       text_baseline = font_size + 1
 
       svg_body =
-        Enum.map(detections, fn %{box: {x, y, w, h}, score: score, landmarks: marks} ->
+        Enum.map_join(detections, fn %{box: {x, y, w, h}, score: score, landmarks: marks} ->
           text = "#{Float.round(score * 100, 1)}%"
           label_y = max(0, y - label_height)
           label_w = round(String.length(text) * font_size * 0.55) + 8
 
-          landmark_svg =
-            if show_landmarks? do
-              Enum.map(marks, fn {mx, my} ->
-                ~s|<circle cx="#{mx}" cy="#{my}" r="#{radius}" fill="#{color}"/>|
-              end)
-              |> Enum.join()
-            else
-              ""
-            end
+          landmark_svg = landmark_svg(marks, show_landmarks?, radius, color)
 
           """
           <rect x="#{x}" y="#{y}" width="#{w}" height="#{h}"
@@ -331,7 +324,6 @@ if ImageVision.ortex_configured?() do
           #{landmark_svg}
           """
         end)
-        |> Enum.join()
 
       svg = """
       <svg xmlns="http://www.w3.org/2000/svg" width="#{width}" height="#{height}">
@@ -341,6 +333,17 @@ if ImageVision.ortex_configured?() do
 
       {:ok, overlay} = Image.open(svg, access: :sequential)
       Image.compose!(image, overlay)
+    end
+
+    defp landmark_svg(_marks, show_landmarks?, _radius, _color)
+         when show_landmarks? in [false, nil] do
+      ""
+    end
+
+    defp landmark_svg(marks, _show_landmarks?, radius, color) do
+      Enum.map_join(marks, fn {mx, my} ->
+        ~s|<circle cx="#{mx}" cy="#{my}" r="#{radius}" fill="#{color}"/>|
+      end)
     end
 
     # --- Internal: model loading + preprocessing + post-processing ---
@@ -372,7 +375,7 @@ if ImageVision.ortex_configured?() do
         |> Image.to_colorspace!(:srgb)
 
       {:ok, resized} =
-        Vix.Vips.Operation.thumbnail_image(flat, @input_size,
+        Operation.thumbnail_image(flat, @input_size,
           height: @input_size,
           size: :VIPS_SIZE_FORCE
         )
@@ -459,52 +462,69 @@ if ImageVision.ortex_configured?() do
       bbox_list = bbox |> Nx.reshape({hw, 4}) |> Nx.to_list()
       kps_list = kps |> Nx.reshape({hw, 10}) |> Nx.to_list()
 
+      context = %{
+        grid_size: grid_size,
+        stride: stride,
+        scale_x: scale_x,
+        scale_y: scale_y,
+        min_score: min_score,
+        max_width: max_width,
+        max_height: max_height
+      }
+
       Enum.zip([0..(hw - 1), cls_list, obj_list, bbox_list, kps_list])
-      |> Enum.flat_map(fn {idx, c, o, [bx, by, bw, bh], k} ->
-        # YuNet's `cls` and `obj` outputs are already
-        # post-sigmoid probabilities in `[0, 1]`. The combined
-        # score is the geometric mean of the two — same
-        # formula OpenCV's `cv::FaceDetectorYN` uses.
-        score = :math.sqrt(max(c * o, 0.0))
+      |> Enum.flat_map(&decode_cell(&1, context))
+    end
 
-        if score >= min_score do
-          row = div(idx, grid_size)
-          col = rem(idx, grid_size)
-          # YuNet prior centre is at the top-left corner of the
-          # cell, in stride units.
-          prior_cx = col * stride
-          prior_cy = row * stride
+    # YuNet's `cls` and `obj` outputs are already post-sigmoid
+    # probabilities in `[0, 1]`. The combined score is the geometric
+    # mean of the two — same formula OpenCV's `cv::FaceDetectorYN` uses.
+    defp decode_cell({idx, c, o, bbox, k}, context) do
+      score = :math.sqrt(max(c * o, 0.0))
 
-          cx = (bx + col) * stride
-          cy = (by + row) * stride
-          w = :math.exp(bw) * stride
-          h = :math.exp(bh) * stride
+      if score >= context.min_score do
+        decode_box(idx, score, bbox, k, context)
+      else
+        []
+      end
+    end
 
-          x1 = max((cx - w / 2) * scale_x, 0)
-          y1 = max((cy - h / 2) * scale_y, 0)
-          x2 = min((cx + w / 2) * scale_x, max_width)
-          y2 = min((cy + h / 2) * scale_y, max_height)
+    defp decode_box(idx, score, [bx, by, bw, bh], k, context) do
+      %{grid_size: grid_size, stride: stride, scale_x: scale_x, scale_y: scale_y} = context
 
-          width = x2 - x1
-          height = y2 - y1
+      row = div(idx, grid_size)
+      col = rem(idx, grid_size)
+      # YuNet prior centre is at the top-left corner of the
+      # cell, in stride units.
+      prior_cx = col * stride
+      prior_cy = row * stride
 
-          if width > 0 and height > 0 do
-            landmarks = decode_landmarks(k, prior_cx, prior_cy, stride, scale_x, scale_y)
+      cx = (bx + col) * stride
+      cy = (by + row) * stride
+      w = :math.exp(bw) * stride
+      h = :math.exp(bh) * stride
 
-            [
-              %{
-                box: {round(x1), round(y1), round(width), round(height)},
-                score: score,
-                landmarks: landmarks
-              }
-            ]
-          else
-            []
-          end
-        else
-          []
-        end
-      end)
+      x1 = max((cx - w / 2) * scale_x, 0)
+      y1 = max((cy - h / 2) * scale_y, 0)
+      x2 = min((cx + w / 2) * scale_x, context.max_width)
+      y2 = min((cy + h / 2) * scale_y, context.max_height)
+
+      width = x2 - x1
+      height = y2 - y1
+
+      if width > 0 and height > 0 do
+        landmarks = decode_landmarks(k, prior_cx, prior_cy, stride, scale_x, scale_y)
+
+        [
+          %{
+            box: {round(x1), round(y1), round(width), round(height)},
+            score: score,
+            landmarks: landmarks
+          }
+        ]
+      else
+        []
+      end
     end
 
     # Five (x, y) pairs decoded as `prior_centre + delta * stride`.

@@ -215,7 +215,7 @@ if ImageVision.ortex_configured?() do
         |> Map.new()
 
       boxes_svg =
-        Enum.map(detections, fn %{label: label, score: score, box: {x, y, w, h}} ->
+        Enum.map_join(detections, fn %{label: label, score: score, box: {x, y, w, h}} ->
           color = Map.fetch!(label_colors, label)
           text = "#{label} #{Float.round(score * 100, 1)}%"
           label_y = max(0, y - label_height)
@@ -230,7 +230,6 @@ if ImageVision.ortex_configured?() do
                 font-family="sans-serif" font-size="#{font_size}" font-weight="bold" fill="white">#{text}</text>
           """
         end)
-        |> Enum.join()
 
       svg = """
       <svg xmlns="http://www.w3.org/2000/svg" width="#{width}" height="#{height}">
@@ -332,30 +331,34 @@ if ImageVision.ortex_configured?() do
       best_score_list = Nx.to_flat_list(best_score)
       boxes_list = Nx.to_list(boxes)
 
+      box_options = [
+        scale_x: scale_x,
+        scale_y: scale_y,
+        max_width: original_width,
+        max_height: original_height
+      ]
+
       Enum.zip([best_class_list, best_score_list, boxes_list])
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {{class_idx, score, [cx, cy, w, h]}, _q} ->
-        if score >= min_score and class_idx >= 0 and class_idx < @num_classes do
-          box =
-            cxcywh_to_xywh(cx, cy, w, h,
-              scale_x: scale_x,
-              scale_y: scale_y,
-              max_width: original_width,
-              max_height: original_height
-            )
-
-          case box do
-            nil ->
-              []
-
-            valid_box ->
-              [%{label: Enum.at(@coco_classes, class_idx), score: score, box: valid_box}]
-          end
-        else
-          []
-        end
-      end)
+      |> Enum.flat_map(&query_detection(&1, min_score, box_options))
       |> Enum.sort_by(& &1.score, :desc)
+    end
+
+    defp query_detection({class_idx, score, [cx, cy, w, h]}, min_score, box_options) do
+      if score >= min_score and class_idx >= 0 and class_idx < @num_classes do
+        cx
+        |> cxcywh_to_xywh(cy, w, h, box_options)
+        |> detection(class_idx, score)
+      else
+        []
+      end
+    end
+
+    defp detection(nil, _class_idx, _score) do
+      []
+    end
+
+    defp detection(box, class_idx, score) do
+      [%{label: Enum.at(@coco_classes, class_idx), score: score, box: box}]
     end
 
     # Converts a normalized `cxcywh` box (each coord in [0, 1] over
