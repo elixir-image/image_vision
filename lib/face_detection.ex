@@ -302,11 +302,12 @@ if ImageVision.ortex_configured?() do
 
     * `image` is any `t:Vix.Vips.Image.t/0`.
 
-    * `options` is a keyword list. Detection options
-      (`:min_score`, `:nms_iou`, `:input_size`, etc.) are
-      forwarded to `detect/2`.
+    * `options` is a keyword list of options.
 
     ### Options
+
+    * The options of `detect/2` (`:min_score`, `:nms_iou`, `:repo`
+      and `:model_file`), which choose the face to crop to.
 
     * `:padding` is a float in `[0.0, 5.0]` controlling how
       much room is kept around the face. `0.0` is a tight crop
