@@ -268,4 +268,4 @@ The full API documentation is on [HexDocs](https://hexdocs.pm/image_vision).
 
 ## License
 
-`image_vision` is licensed under the Apache License 2.0; see [LICENSE.md](https://github.com/elixir-image/image_vision/blob/v0.5.0/LICENSE.md).
+`image_vision` is licensed under the Apache License 2.0; see [LICENSE.md](https://github.com/elixir-image/image_vision/blob/v0.6.0/LICENSE.md).
