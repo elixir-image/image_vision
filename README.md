@@ -33,7 +33,7 @@ Add `:image_vision` to `mix.exs` along with whichever optional ML runtime the ta
 ```elixir
 def deps do
   [
-    {:image_vision, "~> 0.5"},
+    {:image_vision, "~> 0.6"},
 
     # Required for Image.Classification, Image.Captioning and Image.ZeroShot
     {:bumblebee, "~> 0.7"},
@@ -204,7 +204,7 @@ Each task loads its model on first use and keeps it in `ImageVision.ModelRegistr
 
 ```elixir
 # mix.exs
-{:image_vision, "~> 0.5", runtime: false}
+{:image_vision, "~> 0.6", runtime: false}
 
 # application.ex
 children = [

@@ -200,7 +200,7 @@ Add `:image_vision` to your deps plus the runtime stack you need. The minimum to
 ```elixir
 def deps do
   [
-    {:image_vision, "~> 0.3"},
+    {:image_vision, "~> 0.6"},
     {:bumblebee,    "~> 0.6"},
     {:ortex,        "~> 0.1"},
     {:nx,           "~> 0.10"},
