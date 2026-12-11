@@ -47,51 +47,58 @@ end
 
 ## Quick start
 
+The examples use the images in the repository's `test/support/images/` directory. `Image.Classification` and `Image.Captioning` need their servings started first; see [Configuration](#configuration).
+
 ```elixir
 # Classification — what is in this image?
-iex> puppy = Image.open!("puppy.jpg")
-iex> Image.Classification.labels(puppy)
-["Blenheim spaniel"]
+iex> car = Image.open!("test/support/images/lamborghini-forsennato-concept.jpg")
+iex> Image.Classification.labels(car)
+["sports car", "sport car"]
 
 # Detection — where are the objects and what are they?
-iex> street = Image.open!("street.jpg")
-iex> detections = Image.Detection.detect(street)
+iex> meetup = Image.open!("test/support/images/elixir_warsaw_meetup.png")
+iex> detections = Image.Detection.detect(meetup)
 iex> hd(detections)
-%{label: "person", score: 0.94, box: {120, 45, 60, 180}}
+%{label: "laptop", score: 0.961, box: {170, 323, 831, 612}}
 
 # Draw bounding boxes on the image
-iex> Image.Detection.draw_bbox_with_labels(detections, street)
+iex> Image.Detection.draw_bbox_with_labels(detections, meetup)
 
 # Segmentation — which pixels belong to which object?
-iex> segments = Image.Segmentation.segment_panoptic(street)
+iex> segments = Image.Segmentation.segment_panoptic(meetup)
 iex> Enum.map(segments, & &1.label)
-["person", "car", "road", "sky"]
+["cup", "person", "person", "chair", "laptop", "chair", "wall-other-merged", "person", ...]
 
 # Colour-coded overlay of all segments
-iex> Image.Segmentation.compose_overlay(street, segments)
+iex> Image.Segmentation.compose_overlay(meetup, segments)
 
 # Promptable segmentation — isolate the object at a specific point
-iex> %{mask: mask} = Image.Segmentation.segment(puppy, prompt: {:point, 320, 240})
+iex> puppy = Image.open!("test/support/images/puppy.webp")
+iex> %{mask: mask} = Image.Segmentation.segment(puppy, prompt: {:point, 650, 433})
 iex> {:ok, cutout} = Image.Segmentation.apply_mask(puppy, mask)
 
 # Embedding — 768-dim feature vector for similarity search
 iex> Image.Classification.embed(puppy)
-#Nx.Tensor<f32[768]>
+#Nx.Tensor<
+  f32[768]
+  [0.0935, -1.1350, -0.4464, 1.8722, ...]
+>
 
 # Background removal — class-agnostic foreground cutout
 iex> {:ok, cutout} = Image.Background.remove(puppy)
 
 # Face detection — bounding boxes + 5 facial landmarks
+iex> portrait = Image.open!("test/support/images/jose.png")
 iex> [%{box: _, score: _, landmarks: _} | _] = Image.FaceDetection.detect(portrait)
 iex> {:ok, cropped_to_face} = Image.FaceDetection.crop_largest(portrait, padding: 0.2)
 
 # Image captioning — natural-language description
 iex> Image.Captioning.caption(puppy)
-"a small brown and white puppy sitting on a wooden floor"
+"a small dog is sitting in the tall grass"
 
 # Zero-shot classification — your labels, no retraining required
 iex> Image.ZeroShot.classify(puppy, ["a dog", "a cat", "a horse"])
-[%{label: "a dog", score: 0.998}, %{label: "a cat", score: 0.002}, ...]
+[%{label: "a dog", score: 0.993}, %{label: "a horse", score: 0.005}, %{label: "a cat", score: ...}]
 ```
 
 ## Prerequisites
