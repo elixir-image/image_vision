@@ -1,7 +1,7 @@
 defmodule ImageVision.MixProject do
   use Mix.Project
 
-  @version "0.4.0"
+  @version "0.5.0"
   @app_name "image_vision"
 
   def project do
@@ -46,7 +46,7 @@ defmodule ImageVision.MixProject do
   defp deps do
     [
       # The core image-processing library.
-      {:image, "~> 0.66"},
+      {:image, "~> 1.0"},
 
       # Used to download ONNX model weights on first call.
       {:req, "~> 0.5"},
@@ -68,6 +68,12 @@ defmodule ImageVision.MixProject do
       # Nx and EXLA are required for inference.
       {:nx, "~> 0.12"},
       {:exla, "~> 0.12"},
+      #
+      # EXLA 0.13.x requires `fine ~> 0.1`, which resolves to fine 0.2.0
+      # and fails to compile. Ortex holds Nx below 1.0, so EXLA 1.x
+      # (which supports fine 0.2) is out of reach. Remove this cap once
+      # Ortex allows Nx 1.x and the EXLA requirement moves to `~> 1.1`.
+      {:fine, "~> 0.1.6", runtime: false},
 
       # --- Tooling ---
       {:ex_doc, "~> 0.18", only: [:release, :dev, :docs]},
