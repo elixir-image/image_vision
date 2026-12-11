@@ -4,13 +4,13 @@ The work planned for `image_vision`. Design documents are under [plans/](plans/)
 
 ## Open
 
-* [ ] **Return errors instead of raising** — the preprocess and draw paths use bang calls and `{:ok, _} =` matches, and `ImageVision.ModelCache` raises when a download fails, so bad input or a failed download raises instead of returning `{:error, _}`.
-
 * [ ] **Check the build without optional dependencies in CI** — add a `mix compile --no-optional-deps --warnings-as-errors` step so the compile-time gating on Bumblebee and Ortex stays correct.
 
 * [ ] **Pre-download the face detection model** — `mix image_vision.download_models` has no flag for the YuNet model used by `Image.FaceDetection`.
 
 ## In progress
+
+* [ ] **Return errors instead of raising** — every public function returns `{:ok, _} | {:error, %Image.Error{}}` and has a bang variant. Unreleased; ships in 0.6.0, and image_plug needs a matching change.
 
 * [ ] **Replace the lazy `:persistent_term` model caches** — every model is now kept in `ImageVision.ModelRegistry`, an ETS table owned by a supervised process that a host can own. Unreleased; ships in 0.6.0.
 

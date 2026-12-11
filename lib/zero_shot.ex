@@ -22,13 +22,15 @@ if ImageVision.bumblebee_configured?() do
 
     ## Quick start
 
-        iex> _puppy = Image.open!("./test/support/images/puppy.webp")
-        iex> # Image.ZeroShot.classify(puppy, ["a dog", "a cat", "a horse"])
-        iex> # => [
-        iex> #      %{label: "a dog", score: 0.97},
-        iex> #      %{label: "a cat", score: 0.02},
-        iex> #      %{label: "a horse", score: 0.01}
-        iex> #    ]
+        iex> puppy = Image.open!("./test/support/images/puppy.webp")
+        iex> {:ok, [%{label: "dog", score: _} | _]} =
+        ...>   Image.ZeroShot.classify(puppy, ["dog", "cat", "horse"])
+        iex> Image.ZeroShot.label(puppy, ["dog", "cat", "horse"])
+        {:ok, "dog"}
+
+    Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`,
+    and has a bang variant (`classify!/3`, `label!/3`, `similarity!/3`)
+    that returns the value or raises the error.
 
     ## Default model
 
@@ -92,28 +94,98 @@ if ImageVision.bumblebee_configured?() do
 
     ### Returns
 
-    * A list of `%{label: String.t(), score: float()}` maps sorted
-      by descending `:score`. Scores sum to `1.0`.
+    * `{:ok, scores}` where `scores` is a list of
+      `%{label: String.t(), score: float()}` maps sorted by descending
+      `:score`. Scores sum to `1.0`, or
 
-    ### Examples
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `image` is not an image, `labels` is not a non-empty list of
+      strings, or `:template` is neither a string nor `nil`, and
+      `:model_load_failed` when the model cannot be loaded.
 
-        iex> _puppy = Image.open!("./test/support/images/puppy.webp")
-        iex> # Image.ZeroShot.classify(puppy, ["a dog", "a cat"])
+    ### Example
+
+        iex> puppy = Image.open!("./test/support/images/puppy.webp")
+        iex> {:ok, [%{label: "a dog", score: score}, %{label: "a cat"}]} =
+        ...>   Image.ZeroShot.classify(puppy, ["a dog", "a cat"], template: nil)
+        iex> score > 0.9
+        true
 
     """
     @dialyzer {:nowarn_function, {:classify, 2}}
     @dialyzer {:nowarn_function, {:classify, 3}}
 
     @spec classify(Vimage.t(), [String.t(), ...], Keyword.t()) ::
-            [%{label: String.t(), score: float()}]
-    def classify(%Vimage{} = image, labels, options \\ [])
-        when is_list(labels) and labels != [] do
-      probabilities = predict_probabilities(image, labels, options)
+            {:ok, [%{label: String.t(), score: float()}]} | {:error, Image.Error.t()}
+    def classify(image, labels, options \\ [])
 
-      labels
-      |> Enum.zip(probabilities)
-      |> Enum.map(fn {label, score} -> %{label: label, score: score} end)
-      |> Enum.sort_by(& &1.score, :desc)
+    def classify(%Vimage{} = image, [_ | _] = labels, options) do
+      template = Keyword.get(options, :template, @default_template)
+
+      cond do
+        not Enum.all?(labels, &is_binary/1) ->
+          invalid_labels(labels, :classify)
+
+        not (is_nil(template) or is_binary(template)) ->
+          ImageVision.Errors.invalid_argument(
+            template,
+            :classify,
+            "a string or nil for :template"
+          )
+
+        true ->
+          classify_valid(image, labels, template, options)
+      end
+    end
+
+    def classify(%Vimage{}, labels, _options) do
+      invalid_labels(labels, :classify)
+    end
+
+    def classify(image, _labels, _options) do
+      ImageVision.Errors.invalid_image(image, :classify)
+    end
+
+    @doc """
+    Classifies an image against a list of candidate labels, like
+    `classify/3`, and returns the scores or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `labels` is a non-empty list of label strings.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `classify/3`.
+
+    ### Returns
+
+    * A list of `%{label: String.t(), score: float()}` maps sorted by
+      descending `:score`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `classify/3` returns.
+
+    ### Example
+
+        iex> puppy = Image.open!("./test/support/images/puppy.webp")
+        iex> [%{label: "dog"} | _] = Image.ZeroShot.classify!(puppy, ["dog", "cat"])
+
+    """
+    @dialyzer {:nowarn_function, {:classify!, 2}}
+    @dialyzer {:nowarn_function, {:classify!, 3}}
+
+    @spec classify!(Vimage.t(), [String.t(), ...], Keyword.t()) ::
+            [%{label: String.t(), score: float()}]
+    def classify!(image, labels, options \\ []) do
+      image
+      |> classify(labels, options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     @doc """
@@ -132,23 +204,68 @@ if ImageVision.bumblebee_configured?() do
 
     ### Returns
 
-    * The label string with the highest score.
+    * `{:ok, label}` with the label string that has the highest
+      score, or
 
-    ### Examples
+    * `{:error, %Image.Error{}}` with the reasons `classify/3` returns.
 
-        iex> _puppy = Image.open!("./test/support/images/puppy.webp")
-        iex> # Image.ZeroShot.label(puppy, ["a dog", "a cat"])
-        iex> # => "a dog"
+    ### Example
+
+        iex> puppy = Image.open!("./test/support/images/puppy.webp")
+        iex> Image.ZeroShot.label(puppy, ["a dog", "a cat"])
+        {:ok, "a dog"}
 
     """
     @dialyzer {:nowarn_function, {:label, 2}}
     @dialyzer {:nowarn_function, {:label, 3}}
 
-    @spec label(Vimage.t(), [String.t(), ...], Keyword.t()) :: String.t()
-    def label(%Vimage{} = image, labels, options \\ [])
-        when is_list(labels) and labels != [] do
-      [%{label: label} | _rest] = classify(image, labels, options)
-      label
+    @spec label(Vimage.t(), [String.t(), ...], Keyword.t()) ::
+            {:ok, String.t()} | {:error, Image.Error.t()}
+    def label(image, labels, options \\ []) do
+      with {:ok, [%{label: label} | _rest]} <- classify(image, labels, options) do
+        {:ok, label}
+      end
+    end
+
+    @doc """
+    Returns the single highest-scoring label for an image, like
+    `label/3`, or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `labels` is a non-empty list of label strings.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `classify/3`.
+
+    ### Returns
+
+    * The label string with the highest score.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `classify/3` returns.
+
+    ### Example
+
+        iex> puppy = Image.open!("./test/support/images/puppy.webp")
+        iex> Image.ZeroShot.label!(puppy, ["a dog", "a cat"])
+        "a dog"
+
+    """
+    @dialyzer {:nowarn_function, {:label!, 2}}
+    @dialyzer {:nowarn_function, {:label!, 3}}
+
+    @spec label!(Vimage.t(), [String.t(), ...], Keyword.t()) :: String.t()
+    def label!(image, labels, options \\ []) do
+      image
+      |> label(labels, options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     @doc """
@@ -174,52 +291,135 @@ if ImageVision.bumblebee_configured?() do
 
     ### Returns
 
-    * A float in `[-1.0, 1.0]`.
+    * `{:ok, similarity}` with a float in `[-1.0, 1.0]`, or
 
-    ### Examples
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when either argument is not an image, and `:model_load_failed`
+      when the model cannot be loaded.
+
+    ### Example
 
         iex> a = Image.open!("./test/support/images/puppy.webp")
         iex> b = Image.open!("./test/support/images/cat.png")
-        iex> # Image.ZeroShot.similarity(a, b)
+        iex> {:ok, similarity} = Image.ZeroShot.similarity(a, b)
+        iex> similarity > -1.0 and similarity < 1.0
+        true
 
     """
     @dialyzer {:nowarn_function, {:similarity, 2}}
     @dialyzer {:nowarn_function, {:similarity, 3}}
 
-    @spec similarity(Vimage.t(), Vimage.t(), Keyword.t()) :: float()
-    def similarity(%Vimage{} = image1, %Vimage{} = image2, options \\ []) do
-      clip = load_clip(options)
+    @spec similarity(Vimage.t(), Vimage.t(), Keyword.t()) ::
+            {:ok, float()} | {:error, Image.Error.t()}
+    def similarity(image1, image2, options \\ [])
 
-      e1 = image_embedding(image1, clip)
-      e2 = image_embedding(image2, clip)
+    def similarity(%Vimage{} = image1, %Vimage{} = image2, options) do
+      with {:ok, clip} <- load_clip(options),
+           {:ok, embedding1} <- image_embedding(image1, clip),
+           {:ok, embedding2} <- image_embedding(image2, clip) do
+        similarity =
+          embedding1
+          |> l2_normalize()
+          |> Nx.dot(l2_normalize(embedding2))
+          |> Nx.to_number()
 
-      Nx.dot(l2_normalize(e1), l2_normalize(e2)) |> Nx.to_number()
+        {:ok, similarity}
+      end
+    end
+
+    def similarity(%Vimage{}, image2, _options) do
+      ImageVision.Errors.invalid_image(image2, :similarity)
+    end
+
+    def similarity(image1, _image2, _options) do
+      ImageVision.Errors.invalid_image(image1, :similarity)
+    end
+
+    @doc """
+    Computes cosine similarity between two images, like
+    `similarity/3`, and returns it or raises.
+
+    ### Arguments
+
+    * `image1` and `image2` are any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `similarity/3`.
+
+    ### Returns
+
+    * A float in `[-1.0, 1.0]`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `similarity/3` returns.
+
+    ### Example
+
+        iex> a = Image.open!("./test/support/images/puppy.webp")
+        iex> Image.ZeroShot.similarity!(a, a) > 0.99
+        true
+
+    """
+    @dialyzer {:nowarn_function, {:similarity!, 2}}
+    @dialyzer {:nowarn_function, {:similarity!, 3}}
+
+    @spec similarity!(Vimage.t(), Vimage.t(), Keyword.t()) :: float()
+    def similarity!(image1, image2, options \\ []) do
+      image1
+      |> similarity(image2, options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     # --- Private --------------------------------------------------------
 
-    defp predict_probabilities(image, labels, options) do
-      template = Keyword.get(options, :template, @default_template)
-
-      %{params: params, featurizer: featurizer, tokenizer: tokenizer, predict_fn: predict_fn} =
-        load_clip(options)
-
-      prompts = apply_template(labels, template)
-
-      pixel_inputs = Bumblebee.apply_featurizer(featurizer, [image_to_stb(image)])
-      text_inputs = Bumblebee.apply_tokenizer(tokenizer, prompts)
-
-      inputs = Map.merge(text_inputs, pixel_inputs)
-
-      outputs = predict_fn.(params, inputs)
-
-      outputs.logits_per_image
-      |> Nx.squeeze(axes: [0])
-      |> Axon.Activations.softmax()
-      |> Nx.to_list()
+    defp invalid_labels(labels, operation) do
+      ImageVision.Errors.invalid_argument(labels, operation, "a non-empty list of label strings")
     end
 
-    defp apply_template(labels, nil), do: labels
+    defp classify_valid(image, labels, template, options) do
+      with {:ok, probabilities} <- predict_probabilities(image, labels, template, options) do
+        scores =
+          labels
+          |> Enum.zip(probabilities)
+          |> Enum.map(fn {label, score} -> %{label: label, score: score} end)
+          |> Enum.sort_by(& &1.score, :desc)
+
+        {:ok, scores}
+      end
+    end
+
+    defp predict_probabilities(image, labels, template, options) do
+      with {:ok, clip} <- load_clip(options),
+           {:ok, stb} <- image_to_stb(image) do
+        %{params: params, featurizer: featurizer, tokenizer: tokenizer, predict_fn: predict_fn} =
+          clip
+
+        prompts = apply_template(labels, template)
+
+        pixel_inputs = Bumblebee.apply_featurizer(featurizer, [stb])
+        text_inputs = Bumblebee.apply_tokenizer(tokenizer, prompts)
+
+        inputs = Map.merge(text_inputs, pixel_inputs)
+
+        outputs = predict_fn.(params, inputs)
+
+        probabilities =
+          outputs.logits_per_image
+          |> Nx.squeeze(axes: [0])
+          |> Axon.Activations.softmax()
+          |> Nx.to_list()
+
+        {:ok, probabilities}
+      end
+    end
+
+    defp apply_template(labels, nil) do
+      labels
+    end
 
     defp apply_template(labels, template) do
       Enum.map(labels, &String.replace(template, "{label}", &1))
@@ -237,35 +437,48 @@ if ImageVision.bumblebee_configured?() do
     end
 
     defp build_clip(repo) do
-      {:ok, model_info} = Bumblebee.load_model({:hf, repo})
-      {:ok, featurizer} = Bumblebee.load_featurizer({:hf, repo})
-      {:ok, tokenizer} = Bumblebee.load_tokenizer({:hf, repo})
+      with {:ok, model_info} <- load_part(&Bumblebee.load_model/1, repo),
+           {:ok, featurizer} <- load_part(&Bumblebee.load_featurizer/1, repo),
+           {:ok, tokenizer} <- load_part(&Bumblebee.load_tokenizer/1, repo) do
+        {_init_fn, predict_fn} = Axon.build(model_info.model)
 
-      {_init_fn, predict_fn} = Axon.build(model_info.model)
+        {:ok,
+         %{
+           params: model_info.params,
+           featurizer: featurizer,
+           tokenizer: tokenizer,
+           predict_fn: maybe_jit(predict_fn)
+         }}
+      end
+    end
 
-      %{
-        params: model_info.params,
-        featurizer: featurizer,
-        tokenizer: tokenizer,
-        predict_fn: maybe_jit(predict_fn)
-      }
+    defp load_part(loader, repo) do
+      {:hf, repo}
+      |> loader.()
+      |> ImageVision.Errors.wrap_model_load(repo)
     end
 
     defp image_embedding(image, clip) do
       %{params: params, featurizer: featurizer, predict_fn: predict_fn} = clip
-      inputs = Bumblebee.apply_featurizer(featurizer, [image_to_stb(image)])
 
-      outputs =
-        predict_fn.(
-          params,
-          Map.merge(inputs, %{
-            "input_ids" => Nx.tensor([[0]], type: :u32),
-            "attention_mask" => Nx.tensor([[1]], type: :u32)
-          })
-        )
+      with {:ok, stb} <- image_to_stb(image) do
+        inputs = Bumblebee.apply_featurizer(featurizer, [stb])
 
-      outputs.image_embedding
-      |> Nx.squeeze(axes: [0])
+        outputs =
+          predict_fn.(
+            params,
+            Map.merge(inputs, %{
+              "input_ids" => Nx.tensor([[0]], type: :u32),
+              "attention_mask" => Nx.tensor([[1]], type: :u32)
+            })
+          )
+
+        embedding =
+          outputs.image_embedding
+          |> Nx.squeeze(axes: [0])
+
+        {:ok, embedding}
+      end
     end
 
     defp maybe_jit(fun) do
@@ -277,12 +490,20 @@ if ImageVision.bumblebee_configured?() do
     end
 
     defp image_to_stb(%Vimage{} = image) do
-      flat = image |> Image.flatten!() |> Image.to_colorspace!(:srgb)
-      Image.to_nx!(flat, shape: :hwc, backend: Nx.BinaryBackend)
+      with {:ok, flat} <- Image.flatten(image),
+           {:ok, srgb} <- Image.to_colorspace(flat, :srgb) do
+        Image.to_nx(srgb, shape: :hwc, backend: Nx.BinaryBackend)
+      end
     end
 
     defp l2_normalize(tensor) do
-      norm = tensor |> Nx.pow(2) |> Nx.sum() |> Nx.sqrt() |> Nx.add(1.0e-12)
+      norm =
+        tensor
+        |> Nx.pow(2)
+        |> Nx.sum()
+        |> Nx.sqrt()
+        |> Nx.add(1.0e-12)
+
       Nx.divide(tensor, norm)
     end
   end

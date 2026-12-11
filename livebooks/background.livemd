@@ -41,7 +41,7 @@ image =
 ## Foreground mask
 
 ```elixir
-mask = Image.Background.mask(image)
+mask = Image.Background.mask!(image)
 ```
 
 ```elixir

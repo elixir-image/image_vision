@@ -2,6 +2,8 @@
 
 `Image.Background` answers "what is the foreground here?" by separating subject from background. The model is class-agnostic — it doesn't care whether the foreground is a person, a product, an animal, or a piece of furniture; it decides what's the salient subject and isolates it.
 
+Both functions return `{:ok, image}` or `{:error, %Image.Error{}}`, and have bang variants (`remove!/2`, `mask!/2`) that return the image or raise the error.
+
 ## Removing the background
 
 The simplest call returns the input image with the background made transparent (alpha channel applied):
@@ -20,7 +22,7 @@ If you want the foreground mask itself — for compositing onto a different back
 
 ```elixir
 iex> photo = Image.open!("portrait.jpg")
-iex> mask = Image.Background.mask(photo)
+iex> {:ok, mask} = Image.Background.mask(photo)
 iex> Image.write!(mask, "mask.png")
 ```
 
@@ -30,11 +32,11 @@ The mask is a single-band greyscale image at the same dimensions as the input. P
 
 `image_vision` has three different ways to produce masks; pick by what you actually want:
 
-- **`Image.Background.remove/2`** — class-agnostic, no input beyond the image. Best for "isolate the subject of this photo". Works without prompts. Single foreground/background distinction.
+* **`Image.Background.remove/2`** — class-agnostic, no input beyond the image. Best for "isolate the subject of this photo". Works without prompts. Single foreground/background distinction.
 
-- **`Image.Segmentation.segment/2` (SAM 2)** — promptable. You click a point or draw a box and SAM masks *that specific object*. Best when an image has multiple distinct objects and you want one of them, or when the salient-object heuristic of background removal disagrees with what you actually want.
+* **`Image.Segmentation.segment/2` (SAM 2)** — promptable. You click a point or draw a box and SAM masks *that specific object*. Best when an image has multiple distinct objects and you want one of them, or when the salient-object heuristic of background removal disagrees with what you actually want.
 
-- **`Image.Segmentation.segment_panoptic/2`** — labels every region in the image with a class. Best when you want to enumerate everything in a scene, not just the foreground.
+* **`Image.Segmentation.segment_panoptic/2`** — labels every region in the image with a class. Best when you want to enumerate everything in a scene, not just the foreground.
 
 ## Using a different model
 
@@ -42,7 +44,7 @@ The mask is a single-band greyscale image at the same dimensions as the input. P
 
 ```elixir
 # Full BiRefNet (~890 MB, higher quality, slower)
-iex> Image.Background.remove(image, repo: "onnx-community/BiRefNet-ONNX")
+iex> {:ok, cutout} = Image.Background.remove(image, repo: "onnx-community/BiRefNet-ONNX")
 ```
 
 Both functions also share the `ImageVision.ModelCache` cache root with the segmentation and detection models, so configure once via `config :image_vision, :cache_dir, ...`.

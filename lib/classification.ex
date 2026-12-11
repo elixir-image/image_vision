@@ -12,9 +12,15 @@ if ImageVision.bumblebee_configured?() do
     ## Quick start
 
         iex> puppy = Image.open!("./test/support/images/puppy.webp")
-        iex> [label | _rest] = Image.Classification.labels(puppy)
+        iex> {:ok, [label | _rest]} = Image.Classification.labels(puppy, min_score: 0.1)
         iex> label
         "Blenheim spaniel"
+
+    Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`,
+    and has a bang variant (`classify!/2`, `labels!/2`, `embed!/2`)
+    that returns the value or raises the error. The error reason is
+    `:serving_not_started` when the serving process the call needs is
+    not running.
 
     ## Default models
 
@@ -151,7 +157,8 @@ if ImageVision.bumblebee_configured?() do
 
     * A child spec tuple suitable for `Supervisor.start_link/2`, or
 
-    * `{:error, reason}` if the model could not be loaded.
+    * `{:error, %Image.Error{reason: :model_load_failed}}` if the
+      model could not be loaded.
 
     """
     @spec classifier(configuration :: Keyword.t()) ::
@@ -167,18 +174,12 @@ if ImageVision.bumblebee_configured?() do
 
       batch_size = Keyword.fetch!(configuration, :batch_size)
 
-      case Image.Classification.serving(
-             model,
-             model_options,
-             featurizer,
-             featurizer_options,
-             batch_size
-           ) do
+      case serving(model, model_options, featurizer, featurizer_options, batch_size) do
+        {:ok, serving} ->
+          {Nx.Serving, serving: serving, name: configuration[:name], batch_timeout: 100}
+
         {:error, error} ->
           {:error, error}
-
-        serving ->
-          {Nx.Serving, serving: serving, name: configuration[:name], batch_timeout: 100}
       end
     end
 
@@ -217,7 +218,8 @@ if ImageVision.bumblebee_configured?() do
 
     * A child spec tuple suitable for `Supervisor.start_link/2`, or
 
-    * `{:error, reason}` if the model could not be loaded.
+    * `{:error, %Image.Error{reason: :model_load_failed}}` if the
+      model could not be loaded.
 
     """
     @spec embedder(configuration :: Keyword.t()) ::
@@ -233,41 +235,53 @@ if ImageVision.bumblebee_configured?() do
 
       batch_size = Keyword.fetch!(configuration, :batch_size)
 
-      case embedding_serving(
-             model,
-             model_options,
-             featurizer,
-             featurizer_options,
-             batch_size
-           ) do
+      case embedding_serving(model, model_options, featurizer, featurizer_options, batch_size) do
+        {:ok, serving} ->
+          {Nx.Serving, serving: serving, name: configuration[:name], batch_timeout: 100}
+
         {:error, error} ->
           {:error, error}
-
-        serving ->
-          {Nx.Serving, serving: serving, name: configuration[:name], batch_timeout: 100}
       end
     end
 
     @doc false
     def serving(model, model_options, featurizer, featurizer_options, batch_size) do
-      with {:ok, model_info} <- Bumblebee.load_model(model, model_options),
-           {:ok, featurizer} <- Bumblebee.load_featurizer(featurizer, featurizer_options) do
-        Bumblebee.Vision.image_classification(model_info, featurizer,
-          compile: [batch_size: batch_size],
-          defn_options: defn_options()
-        )
+      with {:ok, model_info} <- load_model(model, model_options),
+           {:ok, featurizer} <- load_featurizer(featurizer, featurizer_options) do
+        serving =
+          Bumblebee.Vision.image_classification(model_info, featurizer,
+            compile: [batch_size: batch_size],
+            defn_options: defn_options()
+          )
+
+        {:ok, serving}
       end
     end
 
     @doc false
     def embedding_serving(model, model_options, featurizer, featurizer_options, batch_size) do
-      with {:ok, model_info} <- Bumblebee.load_model(model, model_options),
-           {:ok, featurizer} <- Bumblebee.load_featurizer(featurizer, featurizer_options) do
-        Bumblebee.Vision.image_embedding(model_info, featurizer,
-          compile: [batch_size: batch_size],
-          defn_options: defn_options()
-        )
+      with {:ok, model_info} <- load_model(model, model_options),
+           {:ok, featurizer} <- load_featurizer(featurizer, featurizer_options) do
+        serving =
+          Bumblebee.Vision.image_embedding(model_info, featurizer,
+            compile: [batch_size: batch_size],
+            defn_options: defn_options()
+          )
+
+        {:ok, serving}
       end
+    end
+
+    defp load_model(model, model_options) do
+      model
+      |> Bumblebee.load_model(model_options)
+      |> ImageVision.Errors.wrap_model_load(model)
+    end
+
+    defp load_featurizer(featurizer, featurizer_options) do
+      featurizer
+      |> Bumblebee.load_featurizer(featurizer_options)
+      |> ImageVision.Errors.wrap_model_load(featurizer)
     end
 
     defp defn_options do
@@ -297,15 +311,17 @@ if ImageVision.bumblebee_configured?() do
 
     ### Returns
 
-    * A map of the form `%{predictions: [%{label: String.t(), score: float()}]}`,
+    * `{:ok, %{predictions: [%{label: String.t(), score: float()}]}}`,
       or
 
-    * `{:error, reason}`.
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `image` is not an image, and `:serving_not_started` when
+      the `:server` process is not running.
 
-    ### Examples
+    ### Example
 
         iex> puppy = Image.open!("./test/support/images/puppy.webp")
-        iex> %{predictions: [%{label: _label, score: _score} | _rest]} =
+        iex> {:ok, %{predictions: [%{label: _label, score: _score} | _rest]}} =
         ...>   Image.Classification.classify(puppy)
 
     """
@@ -313,15 +329,64 @@ if ImageVision.bumblebee_configured?() do
     @dialyzer {:nowarn_function, {:classify, 2}}
 
     @spec classify(image :: Vimage.t(), Keyword.t()) ::
-            %{predictions: [%{label: String.t(), score: float()}]} | {:error, Image.error()}
+            {:ok, %{predictions: [%{label: String.t(), score: float()}]}}
+            | {:error, Image.error()}
 
-    def classify(%Vimage{} = image, options \\ []) do
+    def classify(image, options \\ [])
+
+    def classify(%Vimage{} = image, options) do
       backend = Keyword.get(options, :backend, Nx.default_backend())
       server = Keyword.get(options, :server, @default_classifier_name)
 
-      with {:ok, tensor} <- to_classification_tensor(image, backend) do
-        Nx.Serving.batched_run(server, tensor)
+      with {:ok, server} <- ImageVision.Errors.running_serving(server, :classify),
+           {:ok, tensor} <- to_classification_tensor(image, backend) do
+        {:ok, Nx.Serving.batched_run(server, tensor)}
       end
+    end
+
+    def classify(image, _options) do
+      ImageVision.Errors.invalid_image(image, :classify)
+    end
+
+    @doc """
+    Classifies an image, like `classify/2`, and returns the prediction
+    map or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `classify/2`.
+
+    ### Returns
+
+    * A map of the form
+      `%{predictions: [%{label: String.t(), score: float()}]}`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `classify/2` returns.
+
+    ### Example
+
+        iex> puppy = Image.open!("./test/support/images/puppy.webp")
+        iex> %{predictions: [%{label: "Blenheim spaniel"} | _rest]} =
+        ...>   Image.Classification.classify!(puppy)
+
+    """
+    @dialyzer {:nowarn_function, {:classify!, 1}}
+    @dialyzer {:nowarn_function, {:classify!, 2}}
+
+    @spec classify!(image :: Vimage.t(), Keyword.t()) ::
+            %{predictions: [%{label: String.t(), score: float()}]}
+    def classify!(image, options \\ []) do
+      image
+      |> classify(options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     @doc """
@@ -348,31 +413,87 @@ if ImageVision.bumblebee_configured?() do
 
     ### Returns
 
-    * A list of labels. The list may be empty if no prediction meets
-      `:min_score`.
+    * `{:ok, labels}` with a list of labels. The list may be empty if
+      no prediction meets `:min_score`, or
 
-    * `{:error, reason}`.
+    * `{:error, %Image.Error{}}` with the reasons `classify/2` returns,
+      or `:invalid_argument` when `:min_score` is not a number in
+      `[0.0, 1.0]`.
 
-    ### Examples
+    ### Example
 
         iex> car = Image.open!("./test/support/images/lamborghini-forsennato-concept.jpg")
         iex> Image.Classification.labels(car)
-        ["sports car", "sport car"]
+        {:ok, ["sports car", "sport car"]}
 
     """
     @dialyzer {:nowarn_function, {:labels, 1}}
     @dialyzer {:nowarn_function, {:labels, 2}}
 
     @spec labels(image :: Vimage.t(), options :: Keyword.t()) ::
-            [String.t()] | {:error, Image.error()}
+            {:ok, [String.t()]} | {:error, Image.error()}
 
-    def labels(%Vimage{} = image, options \\ []) do
+    def labels(image, options \\ []) do
       {min_score, options} = Keyword.pop(options, :min_score, @min_score)
 
-      with %{predictions: predictions} <- classify(image, options) do
-        predictions
-        |> Enum.filter(fn %{score: score} -> score >= min_score end)
-        |> Enum.flat_map(fn %{label: label} -> String.split(label, ", ") end)
+      if is_number(min_score) and min_score >= 0 and min_score <= 1 do
+        filtered_labels(image, min_score, options)
+      else
+        ImageVision.Errors.invalid_argument(
+          min_score,
+          :labels,
+          "a number in [0.0, 1.0] for :min_score"
+        )
+      end
+    end
+
+    @doc """
+    Classifies an image and returns the labels that meet a minimum
+    confidence score, like `labels/2`, or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `labels/2`.
+
+    ### Returns
+
+    * A list of labels, which may be empty.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `labels/2` returns.
+
+    ### Example
+
+        iex> car = Image.open!("./test/support/images/lamborghini-forsennato-concept.jpg")
+        iex> Image.Classification.labels!(car)
+        ["sports car", "sport car"]
+
+    """
+    @dialyzer {:nowarn_function, {:labels!, 1}}
+    @dialyzer {:nowarn_function, {:labels!, 2}}
+
+    @spec labels!(image :: Vimage.t(), options :: Keyword.t()) :: [String.t()]
+    def labels!(image, options \\ []) do
+      image
+      |> labels(options)
+      |> ImageVision.Errors.unwrap!()
+    end
+
+    defp filtered_labels(image, min_score, options) do
+      with {:ok, %{predictions: predictions}} <- classify(image, options) do
+        labels =
+          predictions
+          |> Enum.filter(fn %{score: score} -> score >= min_score end)
+          |> Enum.flat_map(fn %{label: label} -> String.split(label, ", ") end)
+
+        {:ok, labels}
       end
     end
 
@@ -400,15 +521,17 @@ if ImageVision.bumblebee_configured?() do
 
     ### Returns
 
-    * An `Nx.Tensor` of shape `{embedding_size}` (e.g. `{768}` for
-      DINOv2-base), or
+    * `{:ok, embedding}` with an `Nx.Tensor` of shape
+      `{embedding_size}` (e.g. `{768}` for DINOv2-base), or
 
-    * `{:error, reason}`.
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `image` is not an image, and `:serving_not_started` when
+      the `:server` process is not running.
 
-    ### Examples
+    ### Example
 
         iex> puppy = Image.open!("./test/support/images/puppy.webp")
-        iex> embedding = Image.Classification.embed(puppy)
+        iex> {:ok, embedding} = Image.Classification.embed(puppy)
         iex> Nx.shape(embedding)
         {768}
 
@@ -417,16 +540,64 @@ if ImageVision.bumblebee_configured?() do
     @dialyzer {:nowarn_function, {:embed, 2}}
 
     @spec embed(image :: Vimage.t(), options :: Keyword.t()) ::
-            Nx.Tensor.t() | {:error, Image.error()}
+            {:ok, Nx.Tensor.t()} | {:error, Image.error()}
 
-    def embed(%Vimage{} = image, options \\ []) do
+    def embed(image, options \\ [])
+
+    def embed(%Vimage{} = image, options) do
       backend = Keyword.get(options, :backend, Nx.default_backend())
       server = Keyword.get(options, :server, @default_embedder_name)
 
-      with {:ok, tensor} <- to_classification_tensor(image, backend),
-           %{embedding: embedding} <- Nx.Serving.batched_run(server, tensor) do
-        embedding
+      with {:ok, server} <- ImageVision.Errors.running_serving(server, :embed),
+           {:ok, tensor} <- to_classification_tensor(image, backend) do
+        %{embedding: embedding} = Nx.Serving.batched_run(server, tensor)
+        {:ok, embedding}
       end
+    end
+
+    def embed(image, _options) do
+      ImageVision.Errors.invalid_image(image, :embed)
+    end
+
+    @doc """
+    Computes a feature vector embedding of an image, like `embed/2`,
+    and returns it or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `embed/2`.
+
+    ### Returns
+
+    * An `Nx.Tensor` of shape `{embedding_size}`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `embed/2` returns.
+
+    ### Example
+
+        iex> puppy = Image.open!("./test/support/images/puppy.webp")
+        iex> puppy
+        ...> |> Image.Classification.embed!()
+        ...> |> Nx.shape()
+        {768}
+
+    """
+    @dialyzer {:nowarn_function, {:embed!, 1}}
+    @dialyzer {:nowarn_function, {:embed!, 2}}
+
+    @spec embed!(image :: Vimage.t(), options :: Keyword.t()) :: Nx.Tensor.t()
+    def embed!(image, options \\ []) do
+      image
+      |> embed(options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     defp to_classification_tensor(%Vimage{} = image, backend) do

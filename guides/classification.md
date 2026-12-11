@@ -2,28 +2,30 @@
 
 `Image.Classification` answers "what's in this image?" and "how similar are these two images?".
 
+Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`, and has a bang variant (`classify!/2`, `labels!/2`, `embed!/2`) that returns the value or raises the error. When the serving a function needs is not running, the error reason is `:serving_not_started`.
+
 ## Getting labels
 
 The simplest entry point is `labels/2`. It returns a list of human-readable labels for whatever is most prominent in the image:
 
 ```elixir
-iex> puppy = Image.open!("puppy.jpg")
-iex> Image.Classification.labels(puppy)
-["Blenheim spaniel"]
-
-iex> car = Image.open!("lamborghini.jpg")
+iex> car = Image.open!("test/support/images/lamborghini-forsennato-concept.jpg")
 iex> Image.Classification.labels(car)
-["sports car", "sport car"]
+{:ok, ["sports car", "sport car"]}
 ```
 
 Labels come from the model's training dataset (ImageNet-1k for the default ConvNeXt model — 1000 everyday categories). The default minimum confidence threshold is 0.5; adjust with `:min_score`:
 
 ```elixir
-iex> Image.Classification.labels(puppy, min_score: 0.8)
-["Blenheim spaniel"]
+iex> puppy = Image.open!("test/support/images/puppy.webp")
+iex> Image.Classification.labels(puppy)
+{:ok, []}
+
+iex> Image.Classification.labels(puppy, min_score: 0.2)
+{:ok, ["Blenheim spaniel"]}
 
 iex> Image.Classification.labels(puppy, min_score: 0.1)
-["Blenheim spaniel", "cocker spaniel", "papillon"]
+{:ok, ["Blenheim spaniel", "Sussex spaniel", "cocker spaniel", "English cocker spaniel", "cocker"]}
 ```
 
 ## Getting raw predictions with scores
@@ -31,9 +33,9 @@ iex> Image.Classification.labels(puppy, min_score: 0.1)
 `classify/2` returns the full prediction map including scores:
 
 ```elixir
-iex> %{predictions: preds} = Image.Classification.classify(puppy)
+iex> {:ok, %{predictions: preds}} = Image.Classification.classify(puppy)
 iex> hd(preds)
-%{label: "Blenheim spaniel", score: 0.9327}
+%{label: "Blenheim spaniel", score: 0.36534345149993896}
 ```
 
 ## Computing embeddings
@@ -41,12 +43,17 @@ iex> hd(preds)
 `embed/2` returns a 768-dimensional feature vector. Vectors for visually similar images will be close together in this space — useful for "find images like this one" or feeding into a custom classifier.
 
 ```elixir
-iex> v1 = Image.Classification.embed(puppy)
-iex> v2 = Image.Classification.embed(other_puppy)
+iex> cat = Image.open!("test/support/images/cat.png")
+iex> {:ok, v1} = Image.Classification.embed(puppy)
+iex> {:ok, v2} = Image.Classification.embed(cat)
 
 # Cosine similarity: closer to 1.0 = more similar
-iex> cos_sim = Nx.dot(v1, v2) / (Nx.norm(v1) * Nx.norm(v2)) |> Nx.to_number()
-0.97
+iex> norms = Nx.multiply(Nx.LinAlg.norm(v1), Nx.LinAlg.norm(v2))
+iex> v1
+...> |> Nx.dot(v2)
+...> |> Nx.divide(norms)
+...> |> Nx.to_number()
+0.07934251427650452
 ```
 
 ## Configuration

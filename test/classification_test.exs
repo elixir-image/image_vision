@@ -11,8 +11,8 @@ defmodule Image.ClassificationTest do
   # than per-test.
   setup_all do
     Application.ensure_all_started(:exla)
-    spec = Image.Classification.classifier()
-    start_supervised!(spec)
+    start_supervised!(Image.Classification.classifier())
+    start_supervised!(Image.Classification.embedder())
     :ok
   end
 
@@ -20,8 +20,10 @@ defmodule Image.ClassificationTest do
     test "returns a predictions map with label and score keys" do
       image = Image.open!(Path.join(@images, "puppy.webp"))
 
-      assert %{predictions: [%{label: label, score: score} | _rest]} =
+      assert {:ok, %{predictions: [%{label: label, score: score} | _rest]}} =
                Image.Classification.classify(image)
+
+      assert %{predictions: [_ | _]} = Image.Classification.classify!(image)
 
       assert is_binary(label)
       assert is_float(score)
@@ -30,34 +32,96 @@ defmodule Image.ClassificationTest do
   end
 
   describe "labels/2" do
+    test "returns {:ok, labels}" do
+      image = Image.open!(Path.join(@images, "lamborghini-forsennato-concept.jpg"))
+      assert {:ok, ["sports car" | _]} = Image.Classification.labels(image)
+    end
+
     test "classifies a Cavalier King Charles Spaniel as a Blenheim spaniel" do
       image = Image.open!(Path.join(@images, "puppy.webp"))
-      labels = Image.Classification.labels(image, min_score: 0.1)
+      labels = Image.Classification.labels!(image, min_score: 0.1)
       assert "Blenheim spaniel" in labels
     end
 
     test "classifies a Lamborghini as a sports car" do
       image = Image.open!(Path.join(@images, "lamborghini-forsennato-concept.jpg"))
-      labels = Image.Classification.labels(image)
+      labels = Image.Classification.labels!(image)
       assert "sports car" in labels
     end
 
     test "classifies a tabby cat as a cat" do
       image = Image.open!(Path.join(@images, "cat.png"))
-      labels = Image.Classification.labels(image)
+      labels = Image.Classification.labels!(image)
       assert Enum.any?(labels, &String.contains?(&1, "cat"))
     end
 
     test "returns an empty list when min_score is 1.0" do
       image = Image.open!(Path.join(@images, "puppy.webp"))
-      assert Image.Classification.labels(image, min_score: 1.0) == []
+      assert Image.Classification.labels!(image, min_score: 1.0) == []
     end
 
     test "returns more labels with a lower min_score threshold" do
       image = Image.open!(Path.join(@images, "puppy.webp"))
-      high = Image.Classification.labels(image, min_score: 0.8)
-      low = Image.Classification.labels(image, min_score: 0.1)
+      high = Image.Classification.labels!(image, min_score: 0.8)
+      low = Image.Classification.labels!(image, min_score: 0.1)
       assert length(low) >= length(high)
     end
+  end
+
+  describe "embed/2" do
+    test "returns a 768-element embedding" do
+      image = Image.open!(Path.join(@images, "puppy.webp"))
+
+      assert {:ok, embedding} = Image.Classification.embed(image)
+      assert Nx.shape(embedding) == {768}
+      assert Nx.shape(Image.Classification.embed!(image)) == {768}
+    end
+  end
+end
+
+defmodule Image.ClassificationInputTest do
+  # Bad input returns before any serving is called, so these tests need
+  # no model, are not tagged :ml, and run in every CI row.
+  use ExUnit.Case, async: true
+
+  @image Path.join(__DIR__, "support/images/cat.png")
+
+  test "a non-image returns :invalid_argument" do
+    for bad <- [nil, "", :"", %{}, 42] do
+      assert {:error, %Image.Error{reason: :invalid_argument}} =
+               Image.Classification.classify(bad)
+
+      assert {:error, %Image.Error{reason: :invalid_argument}} = Image.Classification.labels(bad)
+      assert {:error, %Image.Error{reason: :invalid_argument}} = Image.Classification.embed(bad)
+    end
+
+    assert_raise Image.Error, fn -> Image.Classification.classify!(nil) end
+    assert_raise Image.Error, fn -> Image.Classification.labels!(nil) end
+    assert_raise Image.Error, fn -> Image.Classification.embed!(nil) end
+  end
+
+  test "an invalid :min_score returns :invalid_argument" do
+    image = Image.open!(@image)
+
+    for bad <- [nil, "0.5", -0.1, 1.5] do
+      assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+               Image.Classification.labels(image, min_score: bad)
+    end
+  end
+
+  test "a serving that is not running returns :serving_not_started" do
+    image = Image.open!(@image)
+
+    assert {:error, %Image.Error{reason: :serving_not_started, value: :no_such_serving}} =
+             Image.Classification.classify(image, server: :no_such_serving)
+
+    assert {:error, %Image.Error{reason: :serving_not_started}} =
+             Image.Classification.labels(image, server: :no_such_serving)
+
+    assert {:error, %Image.Error{reason: :serving_not_started}} =
+             Image.Classification.embed(image, server: :no_such_serving)
+
+    assert {:error, %Image.Error{reason: :invalid_argument}} =
+             Image.Classification.classify(image, server: "Server")
   end
 end

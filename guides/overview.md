@@ -15,15 +15,15 @@ Most computer-vision tasks reduce to one of these four. Some applications — fa
 
 | You want… | Use | Returns |
 | --- | --- | --- |
-| One-line label for what's in the image | `Image.Classification.labels/2` | `["Blenheim spaniel"]` |
-| Embedding vector for similarity / search | `Image.Classification.embed/2` | `Nx.Tensor` (1000-dim by default) |
-| Classify against custom labels (no retraining) | `Image.ZeroShot.classify/3` | `[%{label: "cat", score: 0.92}, …]` |
-| Bounding boxes around every detected object | `Image.Detection.detect/2` | `[%{box: {x, y, w, h}, label: "dog", score: 0.87}, …]` |
-| Bounding boxes around every face (plus landmarks) | `Image.FaceDetection.detect/2` | `[%{box: …, score: …, landmarks: [{x, y}, …]}, …]` |
-| Cut out a specific object from a click or box | `Image.Segmentation.segment/2` | `Vix.Vips.Image` mask |
-| Class-labeled regions for the whole scene | `Image.Segmentation.segment_panoptic/2` | `[%{label: "sky", mask: …}, …]` |
-| Extract just the foreground subject | `Image.Background.remove/2` | `Vix.Vips.Image` with alpha |
-| Natural-language caption for the image | `Image.Captioning.caption/2` | `"a dog sitting on a park bench"` |
+| One-line label for what's in the image | `Image.Classification.labels/2` | `{:ok, ["Blenheim spaniel"]}` |
+| Embedding vector for similarity / search | `Image.Classification.embed/2` | `{:ok, Nx.Tensor}` (768-dim by default) |
+| Classify against custom labels (no retraining) | `Image.ZeroShot.classify/3` | `{:ok, [%{label: "cat", score: 0.92}, …]}` |
+| Bounding boxes around every detected object | `Image.Detection.detect/2` | `{:ok, [%{box: {x, y, w, h}, label: "dog", score: 0.87}, …]}` |
+| Bounding boxes around every face (plus landmarks) | `Image.FaceDetection.detect/2` | `{:ok, [%{box: …, score: …, landmarks: [{x, y}, …]}, …]}` |
+| Cut out a specific object from a click or box | `Image.Segmentation.segment/2` | `{:ok, %{mask: …, score: …}}` |
+| Class-labeled regions for the whole scene | `Image.Segmentation.segment_panoptic/2` | `{:ok, [%{label: "sky", mask: …}, …]}` |
+| Extract just the foreground subject | `Image.Background.remove/2` | `{:ok, image}` with alpha |
+| Natural-language caption for the image | `Image.Captioning.caption/2` | `{:ok, "a dog sitting on a park bench"}` |
 
 The same `t:Vix.Vips.Image.t/0` is the input for everything; the modules differ only in what they extract from it.
 
@@ -32,27 +32,27 @@ The same `t:Vix.Vips.Image.t/0` is the input for everything; the modules differ 
 `Image.Classification` runs an ImageNet-trained backbone (ConvNeXt by default) and returns the top labels. It's the cheapest task in the library — fast inference, small model, no per-pixel work — so it's a good first reach for content tagging, search indexing, or anything that needs a coarse "what kind of image is this?" signal.
 
 ```elixir
-puppy = Image.open!("puppy.jpg")
+puppy = Image.open!("test/support/images/puppy.webp")
 
-Image.Classification.labels(puppy)
-#=> ["Blenheim spaniel"]
+Image.Classification.labels(puppy, min_score: 0.2)
+#=> {:ok, ["Blenheim spaniel"]}
 
 Image.Classification.labels(puppy, min_score: 0.1)
-#=> ["Blenheim spaniel", "cocker spaniel", "papillon"]
+#=> {:ok, ["Blenheim spaniel", "Sussex spaniel", "cocker spaniel", "English cocker spaniel", "cocker"]}
 ```
 
 For similarity search — "find me other images that look like this" — use `embed/2` instead. It returns the model's penultimate-layer activations as an `Nx.Tensor`, which you can dot-product against pre-computed embeddings of your library:
 
 ```elixir
-query_vec = Image.Classification.embed(puppy)
+{:ok, query_vec} = Image.Classification.embed(puppy)
 # Compare against pre-stored vectors via cosine similarity, etc.
 ```
 
 When ImageNet's 1000 categories don't cover your labels — "branded vs non-branded", "indoor vs outdoor", "edited vs unedited" — reach for `Image.ZeroShot` instead. It uses CLIP to classify against arbitrary labels you supply at request time:
 
 ```elixir
-Image.ZeroShot.classify(puppy, ["a dog", "a cat", "a bird"])
-#=> [%{label: "a dog", score: 0.97}, %{label: "a cat", score: 0.02}, …]
+Image.ZeroShot.classify(puppy, ["a dog", "a cat", "a horse"])
+#=> {:ok, [%{label: "a dog", score: 0.993...}, %{label: "a horse", score: 0.004...}, …]}
 ```
 
 CLIP is heavier than ConvNeXt (a vision transformer plus a text transformer) but the labels are free-form, which makes it the right tool for any taxonomy you didn't train against.
@@ -66,29 +66,32 @@ See [`classification.md`](classification.md) and [`zero_shot.md`](zero_shot.md) 
 `Image.Detection` uses RT-DETR (real-time detection transformer) trained on COCO, so it knows ~80 object categories — people, vehicles, animals, household items, food. Box plus label plus confidence:
 
 ```elixir
-park = Image.open!("park.jpg")
+meetup = Image.open!("test/support/images/elixir_warsaw_meetup.png")
 
-Image.Detection.detect(park)
-#=> [
-#=>   %{box: {120, 80, 240, 380}, label: "person",  score: 0.95},
-#=>   %{box: {410, 220, 180, 160}, label: "dog",    score: 0.91},
-#=>   %{box: {620, 30,  300, 200}, label: "kite",   score: 0.82}
-#=> ]
+Image.Detection.detect(meetup)
+#=> {:ok,
+#=>  [
+#=>    %{label: "laptop", box: {170, 323, 831, 612}, score: 0.9610008001327515},
+#=>    %{label: "cup", box: {140, 593, 196, 153}, score: 0.9338346123695374},
+#=>    %{label: "person", box: {993, 373, 269, 476}, score: 0.8782752156257629},
+#=>    ...
+#=>  ]}
 ```
 
 `Image.FaceDetection` uses YuNet, a much smaller and faster model specialised for faces. The trade-off: only one class (faces), but you also get five-point landmarks (eyes, nose, mouth corners) per box:
 
 ```elixir
-portrait = Image.open!("portrait.jpg")
+portrait = Image.open!("test/support/images/jose.png")
 
 Image.FaceDetection.detect(portrait)
-#=> [
-#=>   %{
-#=>     box: {142, 84, 218, 240},
-#=>     score: 0.98,
-#=>     landmarks: [{195, 162}, {275, 160}, {235, 200}, {200, 240}, {270, 240}]
-#=>   }
-#=> ]
+#=> {:ok,
+#=>  [
+#=>    %{
+#=>      box: {88, 30, 67, 99},
+#=>      score: 0.9446417906559043,
+#=>      landmarks: [{104.0, 73.1}, {138.5, 70.4}, {122.2, 91.0}, {108.7, 104.4}, {141.4, 101.4}]
+#=>    }
+#=>  ]}
 ```
 
 Both modules ship a `draw/2` helper that overlays the boxes on the image — useful for debugging and for the "show the user what the model saw" UX.
@@ -106,28 +109,31 @@ Both modules ship a `draw/2` helper that overlays the boxes on the image — use
 Promptable, with a click point:
 
 ```elixir
-photo = Image.open!("scene.jpg")
-mask  = Image.Segmentation.segment(photo, point: {340, 220})
+photo = Image.open!("test/support/images/puppy.webp")
+{:ok, %{mask: mask}} = Image.Segmentation.segment(photo, prompt: {:point, 650, 433})
 
 # Apply the mask: blank out everything outside the segmented object.
-{:ok, isolated} = Vix.Vips.Operation.bandjoin([photo, mask])
+{:ok, isolated} = Image.Segmentation.apply_mask(photo, mask)
 ```
 
 Promptable, with a bounding box:
 
 ```elixir
-mask = Image.Segmentation.segment(photo, box: {120, 80, 280, 320})
+{:ok, %{mask: mask}} = Image.Segmentation.segment(photo, prompt: {:box, 300, 100, 700, 700})
 ```
 
 Panoptic — every region gets a class:
 
 ```elixir
-Image.Segmentation.segment_panoptic(photo)
-#=> [
-#=>   %{label: "sky",      mask: %Vix.Vips.Image{...}},
-#=>   %{label: "person",   mask: %Vix.Vips.Image{...}},
-#=>   %{label: "building", mask: %Vix.Vips.Image{...}}
-#=> ]
+meetup = Image.open!("test/support/images/elixir_warsaw_meetup.png")
+
+Image.Segmentation.segment_panoptic(meetup)
+#=> {:ok,
+#=>  [
+#=>    %{label: "cup", score: 0.99..., mask: %Vix.Vips.Image{...}},
+#=>    %{label: "person", score: 0.99..., mask: %Vix.Vips.Image{...}},
+#=>    ...
+#=>  ]}
 ```
 
 `Image.Background` is segmentation's narrowest and most ergonomic case: foreground vs background, no prompt needed. It's what you reach for when the only thing you actually want is "give me the subject with a transparent background":
@@ -147,10 +153,10 @@ See [`segmentation.md`](segmentation.md) and [`background.md`](background.md) fo
 `Image.Captioning` produces a natural-language sentence describing the image, using BLIP (Bootstrapping Language-Image Pre-training):
 
 ```elixir
-photo = Image.open!("park.jpg")
+photo = Image.open!("test/support/images/puppy.webp")
 
 Image.Captioning.caption(photo)
-#=> "a man walking his dog in a park"
+#=> {:ok, "a small dog is sitting in the tall grass"}
 ```
 
 Captions are useful for accessibility (`alt` text generation), search (full-text indexing on caption strings), and content workflows (auto-tagging that would have to enumerate labels otherwise). The model is generative, so the same image can produce slightly different captions across runs unless you fix the seed; for stable indexing pin the generation parameters via `:generation_config`.

@@ -55,52 +55,53 @@ The examples use the images in the repository's `test/support/images/` directory
 # Classification — what is in this image?
 iex> car = Image.open!("test/support/images/lamborghini-forsennato-concept.jpg")
 iex> Image.Classification.labels(car)
-["sports car", "sport car"]
+{:ok, ["sports car", "sport car"]}
 
 # Detection — where are the objects and what are they?
 iex> meetup = Image.open!("test/support/images/elixir_warsaw_meetup.png")
-iex> detections = Image.Detection.detect(meetup)
+iex> {:ok, detections} = Image.Detection.detect(meetup)
 iex> hd(detections)
 %{label: "laptop", score: 0.961, box: {170, 323, 831, 612}}
 
 # Draw bounding boxes on the image
-iex> Image.Detection.draw_bbox_with_labels(detections, meetup)
+iex> {:ok, annotated} = Image.Detection.draw_bbox_with_labels(detections, meetup)
 
 # Segmentation — which pixels belong to which object?
-iex> segments = Image.Segmentation.segment_panoptic(meetup)
+iex> {:ok, segments} = Image.Segmentation.segment_panoptic(meetup)
 iex> Enum.map(segments, & &1.label)
 ["cup", "person", "person", "chair", "laptop", "chair", "wall-other-merged", "person", ...]
 
 # Colour-coded overlay of all segments
-iex> Image.Segmentation.compose_overlay(meetup, segments)
+iex> {:ok, overlay} = Image.Segmentation.compose_overlay(meetup, segments)
 
 # Promptable segmentation — isolate the object at a specific point
 iex> puppy = Image.open!("test/support/images/puppy.webp")
-iex> %{mask: mask} = Image.Segmentation.segment(puppy, prompt: {:point, 650, 433})
+iex> {:ok, %{mask: mask}} = Image.Segmentation.segment(puppy, prompt: {:point, 650, 433})
 iex> {:ok, cutout} = Image.Segmentation.apply_mask(puppy, mask)
 
 # Embedding — 768-dim feature vector for similarity search
 iex> Image.Classification.embed(puppy)
-#Nx.Tensor<
-  f32[768]
-  [0.0935, -1.1350, -0.4464, 1.8722, ...]
->
+{:ok,
+ #Nx.Tensor<
+   f32[768]
+   [0.0935, -1.1350, -0.4464, 1.8722, ...]
+ >}
 
 # Background removal — class-agnostic foreground cutout
 iex> {:ok, cutout} = Image.Background.remove(puppy)
 
 # Face detection — bounding boxes + 5 facial landmarks
 iex> portrait = Image.open!("test/support/images/jose.png")
-iex> [%{box: _, score: _, landmarks: _} | _] = Image.FaceDetection.detect(portrait)
+iex> {:ok, [%{box: _, score: _, landmarks: _} | _]} = Image.FaceDetection.detect(portrait)
 iex> {:ok, cropped_to_face} = Image.FaceDetection.crop_largest(portrait, padding: 0.2)
 
 # Image captioning — natural-language description
 iex> Image.Captioning.caption(puppy)
-"a small dog is sitting in the tall grass"
+{:ok, "a small dog is sitting in the tall grass"}
 
 # Zero-shot classification — your labels, no retraining required
 iex> Image.ZeroShot.classify(puppy, ["a dog", "a cat", "a horse"])
-[%{label: "a dog", score: 0.993}, %{label: "a horse", score: 0.005}, %{label: "a cat", score: ...}]
+{:ok, [%{label: "a dog", score: 0.993}, %{label: "a horse", score: 0.005}, %{label: "a cat", score: ...}]}
 ```
 
 ## Prerequisites

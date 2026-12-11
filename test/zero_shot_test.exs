@@ -1,7 +1,6 @@
 defmodule Image.ZeroShotTest do
   use ExUnit.Case, async: false
 
-  @moduletag :ml
   @moduletag :zero_shot
 
   @images Path.join(__DIR__, "support/images")
@@ -12,9 +11,18 @@ defmodule Image.ZeroShotTest do
   end
 
   describe "classify/3" do
+    @describetag :ml
+
+    test "returns {:ok, scores}" do
+      image = Image.open!(Path.join(@images, "puppy.webp"))
+
+      assert {:ok, [%{label: "a dog", score: _} | _]} =
+               Image.ZeroShot.classify(image, ["a dog", "a cat"])
+    end
+
     test "puppy ranks highest against 'a dog'" do
       image = Image.open!(Path.join(@images, "puppy.webp"))
-      results = Image.ZeroShot.classify(image, ["a dog", "a cat", "a car"])
+      results = Image.ZeroShot.classify!(image, ["a dog", "a cat", "a car"])
 
       assert is_list(results)
       assert length(results) == 3
@@ -23,21 +31,21 @@ defmodule Image.ZeroShotTest do
 
     test "cat ranks highest against 'a cat'" do
       image = Image.open!(Path.join(@images, "cat.png"))
-      results = Image.ZeroShot.classify(image, ["a dog", "a cat", "a car"])
+      results = Image.ZeroShot.classify!(image, ["a dog", "a cat", "a car"])
 
       assert [%{label: "a cat"} | _] = results
     end
 
     test "car ranks highest against 'a car'" do
       image = Image.open!(Path.join(@images, "lamborghini-forsennato-concept.jpg"))
-      results = Image.ZeroShot.classify(image, ["a dog", "a cat", "a car"])
+      results = Image.ZeroShot.classify!(image, ["a dog", "a cat", "a car"])
 
       assert [%{label: "a car"} | _] = results
     end
 
     test "scores are floats summing to ~1.0" do
       image = Image.open!(Path.join(@images, "puppy.webp"))
-      results = Image.ZeroShot.classify(image, ["a dog", "a cat", "a horse"])
+      results = Image.ZeroShot.classify!(image, ["a dog", "a cat", "a horse"])
 
       total = results |> Enum.map(& &1.score) |> Enum.sum()
       assert_in_delta total, 1.0, 1.0e-3
@@ -50,7 +58,7 @@ defmodule Image.ZeroShotTest do
 
     test "results are sorted by descending score" do
       image = Image.open!(Path.join(@images, "puppy.webp"))
-      results = Image.ZeroShot.classify(image, ["a dog", "a cat", "a horse"])
+      results = Image.ZeroShot.classify!(image, ["a dog", "a cat", "a horse"])
 
       scores = Enum.map(results, & &1.score)
       assert scores == Enum.sort(scores, :desc)
@@ -60,7 +68,7 @@ defmodule Image.ZeroShotTest do
       image = Image.open!(Path.join(@images, "puppy.webp"))
 
       results =
-        Image.ZeroShot.classify(image, ["dog", "cat"],
+        Image.ZeroShot.classify!(image, ["dog", "cat"],
           template: "a high-resolution photograph of a {label}"
         )
 
@@ -71,28 +79,33 @@ defmodule Image.ZeroShotTest do
       image = Image.open!(Path.join(@images, "puppy.webp"))
 
       results =
-        Image.ZeroShot.classify(image, ["a photo of a dog", "a photo of a car"], template: nil)
+        Image.ZeroShot.classify!(image, ["a photo of a dog", "a photo of a car"], template: nil)
 
       assert [%{label: "a photo of a dog"} | _] = results
     end
   end
 
   describe "label/3" do
+    @describetag :ml
+
     test "returns the single best label as a string" do
       image = Image.open!(Path.join(@images, "puppy.webp"))
-      assert Image.ZeroShot.label(image, ["a dog", "a cat"]) == "a dog"
+      assert Image.ZeroShot.label(image, ["a dog", "a cat"]) == {:ok, "a dog"}
+      assert Image.ZeroShot.label!(image, ["a dog", "a cat"]) == "a dog"
     end
   end
 
   describe "similarity/3" do
+    @describetag :ml
+
     test "two views of the same subject score higher than two unrelated images" do
       puppy = Image.open!(Path.join(@images, "puppy.webp"))
       cat = Image.open!(Path.join(@images, "cat.png"))
       car = Image.open!(Path.join(@images, "lamborghini-forsennato-concept.jpg"))
 
       # Both animals (similar feature space) should score higher than animal vs vehicle.
-      animals = Image.ZeroShot.similarity(puppy, cat)
-      cross = Image.ZeroShot.similarity(puppy, car)
+      animals = Image.ZeroShot.similarity!(puppy, cat)
+      cross = Image.ZeroShot.similarity!(puppy, car)
 
       assert animals > cross
     end
@@ -101,9 +114,50 @@ defmodule Image.ZeroShotTest do
       a = Image.open!(Path.join(@images, "puppy.webp"))
       b = Image.open!(Path.join(@images, "cat.png"))
 
-      score = Image.ZeroShot.similarity(a, b)
+      assert {:ok, score} = Image.ZeroShot.similarity(a, b)
       assert is_float(score)
       assert score >= -1.0 and score <= 1.0
+    end
+  end
+
+  describe "invalid input" do
+    # These return before any model is loaded, so they are not tagged
+    # :ml and run in every CI row.
+
+    test "a non-image returns :invalid_argument" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+
+      for bad <- [nil, "", :"", %{}, 42] do
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.ZeroShot.classify(bad, ["a dog"])
+
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.ZeroShot.label(bad, ["a dog"])
+
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.ZeroShot.similarity(bad, image)
+
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.ZeroShot.similarity(image, bad)
+      end
+
+      assert_raise Image.Error, fn -> Image.ZeroShot.classify!(nil, ["a dog"]) end
+      assert_raise Image.Error, fn -> Image.ZeroShot.label!(nil, ["a dog"]) end
+      assert_raise Image.Error, fn -> Image.ZeroShot.similarity!(nil, image) end
+    end
+
+    test "invalid labels or template return :invalid_argument" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+
+      for bad <- [nil, "", [], ["a dog", :cat], [nil], %{}] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.ZeroShot.classify(image, bad)
+      end
+
+      for bad <- [:template, 42, ~c"a photo of {label}"] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.ZeroShot.classify(image, ["a dog"], template: bad)
+      end
     end
   end
 end

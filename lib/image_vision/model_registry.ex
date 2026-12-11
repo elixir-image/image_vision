@@ -73,21 +73,26 @@ defmodule ImageVision.ModelRegistry do
   * `key` is any term that identifies the model, typically
     `{module, repository, file}`.
 
-  * `loader` is a zero-arity function that loads the model. It runs in
-    the calling process, and only when `key` is not yet stored.
+  * `loader` is a zero-arity function that loads the model and returns
+    `{:ok, model}` or `{:error, reason}`. It runs in the calling
+    process, and only when `key` is not yet stored. An error is
+    returned and not stored, so the next call tries again.
 
   ### Returns
 
-  * The stored model, or the value `loader` returns when the model was
-    not yet stored.
+  * `{:ok, model}` with the stored model, or the model `loader` loaded
+    when none was stored yet, or
+
+  * `{:error, reason}` as `loader` returned it.
 
   ### Example
 
-      iex> ImageVision.ModelRegistry.fetch({:doc_example, 1}, fn -> :model end)
-      :model
+      iex> ImageVision.ModelRegistry.fetch({:doc_example, 1}, fn -> {:ok, :model} end)
+      {:ok, :model}
 
   """
-  @spec fetch(term(), (-> model)) :: model when model: term()
+  @spec fetch(term(), (-> {:ok, model} | {:error, reason})) :: {:ok, model} | {:error, reason}
+        when model: term(), reason: term()
   def fetch(key, loader) when is_function(loader, 0) do
     if :ets.whereis(@table) == :undefined do
       Logger.warning(
@@ -104,8 +109,14 @@ defmodule ImageVision.ModelRegistry do
 
   defp fetch_from_table(key, loader) do
     case :ets.lookup(@table, key) do
-      [{^key, model}] -> model
-      [] -> store(key, loader.())
+      [{^key, model}] -> {:ok, model}
+      [] -> load_and_store(key, loader)
+    end
+  end
+
+  defp load_and_store(key, loader) do
+    with {:ok, model} <- loader.() do
+      {:ok, store(key, model)}
     end
   end
 

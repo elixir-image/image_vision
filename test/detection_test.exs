@@ -1,10 +1,10 @@
 defmodule Image.DetectionTest do
   use ExUnit.Case, async: false
 
-  @moduletag :ml
   @moduletag :ortex
 
-  @corpus_dir Path.join(__DIR__, "support/images/segmentation")
+  @images Path.join(__DIR__, "support/images")
+  @corpus_dir Path.join(@images, "segmentation")
   @corpus Path.join(@corpus_dir, "corpus.json")
           |> File.read!()
           |> :json.decode()
@@ -14,10 +14,17 @@ defmodule Image.DetectionTest do
   # the suite will pay the load cost.
 
   describe "detect/2" do
+    @describetag :ml
+
+    test "returns {:ok, detections}" do
+      image = Image.open!(Path.join(@images, "lamborghini-forsennato-concept.jpg"))
+      assert {:ok, [%{label: _, score: _, box: _} | _]} = Image.Detection.detect(image)
+    end
+
     test "returns a list of detections for every corpus image" do
       for entry <- @corpus do
         image = open_image(entry)
-        detections = Image.Detection.detect(image)
+        detections = Image.Detection.detect!(image)
 
         assert is_list(detections),
                "expected a list for #{entry["file"]}, got #{inspect(detections)}"
@@ -27,7 +34,7 @@ defmodule Image.DetectionTest do
     test "each detection has label, score, and box keys" do
       entry = hd(@corpus)
       image = open_image(entry)
-      detections = Image.Detection.detect(image)
+      detections = Image.Detection.detect!(image)
 
       assert detections != [], "expected at least one detection in #{entry["file"]}"
 
@@ -43,7 +50,7 @@ defmodule Image.DetectionTest do
       for entry <- @corpus do
         image = open_image(entry)
         expected = entry["coco_class"]
-        detections = Image.Detection.detect(image, min_score: 0.1)
+        detections = Image.Detection.detect!(image, min_score: 0.1)
         labels = Enum.map(detections, & &1.label)
 
         assert Enum.any?(labels, &(&1 == expected)),
@@ -57,7 +64,7 @@ defmodule Image.DetectionTest do
         expected = entry["coco_class"]
         [gt_x, gt_y, gt_w, gt_h] = entry["prompt_box"]
 
-        detections = Image.Detection.detect(image, min_score: 0.1)
+        detections = Image.Detection.detect!(image, min_score: 0.1)
 
         best_iou =
           detections
@@ -76,8 +83,8 @@ defmodule Image.DetectionTest do
       entry = hd(@corpus)
       image = open_image(entry)
 
-      all_detections = Image.Detection.detect(image, min_score: 0.1)
-      high_detections = Image.Detection.detect(image, min_score: 0.9)
+      all_detections = Image.Detection.detect!(image, min_score: 0.1)
+      high_detections = Image.Detection.detect!(image, min_score: 0.9)
 
       assert length(all_detections) >= length(high_detections),
              "higher min_score should return fewer or equal detections"
@@ -88,7 +95,7 @@ defmodule Image.DetectionTest do
       image = open_image(entry)
       min_score = 0.5
 
-      detections = Image.Detection.detect(image, min_score: min_score)
+      detections = Image.Detection.detect!(image, min_score: min_score)
 
       for %{score: score} <- detections do
         assert score >= min_score,
@@ -131,5 +138,46 @@ defmodule Image.DetectionTest do
     union = w1 * h1 + w2 * h2 - intersection
 
     if union == 0, do: 0.0, else: intersection / union
+  end
+
+  describe "draw_bbox_with_labels/3" do
+    @describetag :ml
+
+    test "returns an annotated image the size of the original" do
+      image = Image.open!(Path.join(@images, "lamborghini-forsennato-concept.jpg"))
+      detections = Image.Detection.detect!(image)
+
+      assert {:ok, annotated} = Image.Detection.draw_bbox_with_labels(detections, image)
+      assert Image.width(annotated) == Image.width(image)
+      assert %Vix.Vips.Image{} = Image.Detection.draw_bbox_with_labels!(detections, image)
+    end
+  end
+
+  describe "invalid input" do
+    # These return before any model is loaded, so they are not tagged
+    # :ml and run in every CI row.
+
+    test "a non-image returns :invalid_argument" do
+      for bad <- [nil, "", :"", %{}, 42] do
+        assert {:error, %Image.Error{reason: :invalid_argument}} = Image.Detection.detect(bad)
+
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.Detection.draw_bbox_with_labels([], bad)
+      end
+
+      assert_raise Image.Error, fn -> Image.Detection.detect!(nil) end
+    end
+
+    test "invalid detections or palette return :invalid_argument" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+
+      for bad <- [nil, "detections", [%{}], [%{label: :car, score: 1.0, box: {0, 0, 1, 1}}]] do
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.Detection.draw_bbox_with_labels(bad, image)
+      end
+
+      assert {:error, %Image.Error{reason: :invalid_argument, value: []}} =
+               Image.Detection.draw_bbox_with_labels([], image, palette: [])
+    end
   end
 end

@@ -16,11 +16,11 @@ defmodule ImageVision.ModelRegistryTest do
 
       loader = fn ->
         send(parent, :loaded)
-        :model
+        {:ok, :model}
       end
 
-      assert ModelRegistry.fetch(key, loader) == :model
-      assert ModelRegistry.fetch(key, loader) == :model
+      assert ModelRegistry.fetch(key, loader) == {:ok, :model}
+      assert ModelRegistry.fetch(key, loader) == {:ok, :model}
 
       assert_received :loaded
       refute_received :loaded
@@ -31,12 +31,19 @@ defmodule ImageVision.ModelRegistryTest do
 
       results =
         1..20
-        |> Task.async_stream(fn index -> ModelRegistry.fetch(key, fn -> index end) end)
-        |> Enum.map(fn {:ok, model} -> model end)
+        |> Task.async_stream(fn index -> ModelRegistry.fetch(key, fn -> {:ok, index} end) end)
+        |> Enum.map(fn {:ok, {:ok, model}} -> model end)
 
       assert [_ | _] = results
       assert results |> Enum.uniq() |> length() == 1
-      assert ModelRegistry.fetch(key, fn -> :later end) == hd(results)
+      assert ModelRegistry.fetch(key, fn -> {:ok, :later} end) == {:ok, hd(results)}
+    end
+
+    test "returns a loader error without storing it" do
+      key = {__MODULE__, make_ref()}
+
+      assert ModelRegistry.fetch(key, fn -> {:error, :unavailable} end) == {:error, :unavailable}
+      assert ModelRegistry.fetch(key, fn -> {:ok, :model} end) == {:ok, :model}
     end
   end
 
@@ -50,8 +57,8 @@ defmodule ImageVision.ModelRegistryTest do
       start_supervised!(ModelRegistry)
       key = {__MODULE__, make_ref()}
 
-      assert ModelRegistry.fetch(key, fn -> :model end) == :model
-      assert ModelRegistry.fetch(key, fn -> :other end) == :model
+      assert ModelRegistry.fetch(key, fn -> {:ok, :model} end) == {:ok, :model}
+      assert ModelRegistry.fetch(key, fn -> {:ok, :other} end) == {:ok, :model}
     end
 
     test "loads on every call, with a warning, when it is not running" do
@@ -60,13 +67,13 @@ defmodule ImageVision.ModelRegistryTest do
 
       loader = fn ->
         send(parent, :loaded)
-        :model
+        {:ok, :model}
       end
 
       log =
         capture_log(fn ->
-          assert ModelRegistry.fetch(key, loader) == :model
-          assert ModelRegistry.fetch(key, loader) == :model
+          assert ModelRegistry.fetch(key, loader) == {:ok, :model}
+          assert ModelRegistry.fetch(key, loader) == {:ok, :model}
         end)
 
       assert log =~ "ImageVision.ModelRegistry is not running"

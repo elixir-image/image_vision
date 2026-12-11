@@ -22,9 +22,9 @@ Supervisor.start_link(children, strategy: :one_for_one)
 Then:
 
 ```elixir
-iex> photo = Image.open!("photo.jpg")
+iex> photo = Image.open!("test/support/images/puppy.webp")
 iex> Image.Captioning.caption(photo)
-"a man riding a horse with a bird of prey on his arm"
+{:ok, "a small dog is sitting in the tall grass"}
 ```
 
 ## Choosing a model

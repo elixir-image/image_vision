@@ -10,7 +10,11 @@ if ImageVision.ortex_configured?() do
     ## Quick start
 
         iex> car = Image.open!("./test/support/images/lamborghini-forsennato-concept.jpg")
-        iex> [%{label: _, score: _, box: _} | _] = Image.Detection.detect(car)
+        iex> {:ok, [%{label: _, score: _, box: _} | _]} = Image.Detection.detect(car)
+
+    Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`,
+    and has a bang variant (`detect!/2`, `draw_bbox_with_labels!/3`)
+    that returns the value or raises the error.
 
     ## Default model
 
@@ -31,12 +35,12 @@ if ImageVision.ortex_configured?() do
 
     ## Drawing detections
 
-    Use `draw_bbox_with_labels/2` to overlay detections on the
+    Use `draw_bbox_with_labels/3` to overlay detections on the
     original image:
 
         image
-        |> Image.Detection.detect()
-        |> Image.Detection.draw_bbox_with_labels(image)
+        |> Image.Detection.detect!()
+        |> Image.Detection.draw_bbox_with_labels!(image)
 
     ## Optional dependency
 
@@ -119,32 +123,81 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * A list of `t:detection/0` maps, sorted by descending `:score`.
+    * `{:ok, detections}` where `detections` is a list of
+      `t:detection/0` maps sorted by descending `:score`, or
 
-    ### Examples
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `image` is not an image, `:download_failed` or
+      `:model_load_failed` when the model cannot be fetched or loaded,
+      and `:inference_failed` when the model fails to run.
+
+    ### Example
 
         iex> car = Image.open!("./test/support/images/lamborghini-forsennato-concept.jpg")
-        iex> [%{label: _, score: _, box: _} | _] =
+        iex> {:ok, [%{label: "car", score: _, box: _} | _]} =
         ...>   Image.Detection.detect(car, min_score: 0.5)
 
     """
-    @spec detect(image :: Vimage.t(), options :: Keyword.t()) :: [detection()]
-    def detect(%Vimage{} = image, options \\ []) do
+    @spec detect(image :: Vimage.t(), options :: Keyword.t()) ::
+            {:ok, [detection()]} | {:error, Image.Error.t()}
+    def detect(image, options \\ [])
+
+    def detect(%Vimage{} = image, options) do
       min_score = Keyword.get(options, :min_score, @default_min_score)
       repo = Keyword.get(options, :repo, @default_repo)
       filename = Keyword.get(options, :filename, @default_filename)
 
-      model = load_model(repo, filename)
+      with {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, filename),
+           {:ok, {batch, scale_x, scale_y}} <- preprocess(image),
+           {:ok, {logits, pred_boxes}} <- ImageVision.Onnx.run(model, batch) do
+        detections =
+          postprocess(logits, pred_boxes, scale_x, scale_y,
+            original_width: Image.width(image),
+            original_height: Image.height(image),
+            min_score: min_score
+          )
 
-      {batch, scale_x, scale_y} = preprocess(image)
+        {:ok, detections}
+      end
+    end
 
-      {logits, pred_boxes} = Ortex.run(model, batch)
+    def detect(image, _options) do
+      ImageVision.Errors.invalid_image(image, :detect)
+    end
 
-      postprocess(logits, pred_boxes, scale_x, scale_y,
-        original_width: Image.width(image),
-        original_height: Image.height(image),
-        min_score: min_score
-      )
+    @doc """
+    Detects objects in an image, like `detect/2`, and returns the list
+    or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `detect/2`.
+
+    ### Returns
+
+    * A list of `t:detection/0` maps sorted by descending `:score`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `detect/2` returns.
+
+    ### Example
+
+        iex> car = Image.open!("./test/support/images/lamborghini-forsennato-concept.jpg")
+        iex> [%{label: "car", score: _, box: _} | _] = Image.Detection.detect!(car)
+
+    """
+    @spec detect!(image :: Vimage.t(), options :: Keyword.t()) :: [detection()]
+    def detect!(image, options \\ []) do
+      image
+      |> detect(options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     @doc """
@@ -181,25 +234,117 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * The annotated `t:Vix.Vips.Image.t/0`.
+    * `{:ok, annotated_image}`, or
 
-    ### Examples
+    * `{:error, %Image.Error{reason: :invalid_argument}}` when
+      `detections` is not a list of `t:detection/0` maps, `image` is not
+      an image, or `:palette` is not a non-empty list.
+
+    ### Example
 
         iex> car = Image.open!("./test/support/images/lamborghini-forsennato-concept.jpg")
-        iex> annotated =
-        ...>   car
-        ...>   |> Image.Detection.detect()
-        ...>   |> Image.Detection.draw_bbox_with_labels(car)
+        iex> {:ok, detections} = Image.Detection.detect(car)
+        iex> {:ok, annotated} = Image.Detection.draw_bbox_with_labels(detections, car)
         iex> match?(%Vix.Vips.Image{}, annotated)
         true
 
     """
-    @spec draw_bbox_with_labels([detection()], Vimage.t(), Keyword.t()) :: Vimage.t()
-    def draw_bbox_with_labels(detections, %Vimage{} = image, options \\ []) do
+    @spec draw_bbox_with_labels([detection()], Vimage.t(), Keyword.t()) ::
+            {:ok, Vimage.t()} | {:error, Image.Error.t()}
+    def draw_bbox_with_labels(detections, image, options \\ [])
+
+    def draw_bbox_with_labels(detections, %Vimage{} = image, options) when is_list(detections) do
+      palette = Keyword.get(options, :palette, @default_palette)
+
+      cond do
+        not Enum.all?(detections, &detection?/1) ->
+          ImageVision.Errors.invalid_argument(
+            detections,
+            :draw_bbox_with_labels,
+            "a list of detection maps"
+          )
+
+        not match?([_ | _], palette) ->
+          ImageVision.Errors.invalid_argument(
+            palette,
+            :draw_bbox_with_labels,
+            "a non-empty list of colours for :palette"
+          )
+
+        true ->
+          draw_valid_boxes(detections, image, palette, options)
+      end
+    end
+
+    def draw_bbox_with_labels(detections, %Vimage{}, _options) do
+      ImageVision.Errors.invalid_argument(
+        detections,
+        :draw_bbox_with_labels,
+        "a list of detection maps"
+      )
+    end
+
+    def draw_bbox_with_labels(_detections, image, _options) do
+      ImageVision.Errors.invalid_image(image, :draw_bbox_with_labels)
+    end
+
+    @doc """
+    Draws bounding boxes with class labels onto an image, like
+    `draw_bbox_with_labels/3`, and returns the annotated image or
+    raises.
+
+    ### Arguments
+
+    * `detections` is the list returned from `detect/2`.
+
+    * `image` is the image upon which detection was run.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `draw_bbox_with_labels/3`.
+
+    ### Returns
+
+    * The annotated `t:Vix.Vips.Image.t/0`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `draw_bbox_with_labels/3` returns.
+
+    ### Example
+
+        iex> car = Image.open!("./test/support/images/lamborghini-forsennato-concept.jpg")
+        iex> annotated =
+        ...>   car
+        ...>   |> Image.Detection.detect!()
+        ...>   |> Image.Detection.draw_bbox_with_labels!(car)
+        iex> match?(%Vix.Vips.Image{}, annotated)
+        true
+
+    """
+    @spec draw_bbox_with_labels!([detection()], Vimage.t(), Keyword.t()) :: Vimage.t()
+    def draw_bbox_with_labels!(detections, image, options \\ []) do
+      detections
+      |> draw_bbox_with_labels(image, options)
+      |> ImageVision.Errors.unwrap!()
+    end
+
+    defp detection?(%{label: label, score: score, box: {x, y, w, h}})
+         when is_binary(label) and is_number(score) and is_number(x) and is_number(y) and
+                is_number(w) and is_number(h) do
+      true
+    end
+
+    defp detection?(_other) do
+      false
+    end
+
+    defp draw_valid_boxes(detections, image, palette, options) do
       opacity = Keyword.get(options, :opacity, 0.85)
       stroke_width = Keyword.get(options, :stroke_width, 2)
       font_size = Keyword.get(options, :font_size, 13)
-      palette = Keyword.get(options, :palette, @default_palette)
 
       width = Image.width(image)
       height = Image.height(image)
@@ -237,8 +382,9 @@ if ImageVision.ortex_configured?() do
       </svg>
       """
 
-      {:ok, overlay} = Image.open(svg, access: :sequential)
-      Image.compose!(image, overlay)
+      with {:ok, overlay} <- Image.open(svg, access: :sequential) do
+        Image.compose(image, overlay)
+      end
     end
 
     @doc """
@@ -257,14 +403,6 @@ if ImageVision.ortex_configured?() do
 
     # --- Internal: model loading + preprocessing + post-processing ---
 
-    defp load_model(repo, filename) do
-      ImageVision.ModelRegistry.fetch({__MODULE__, repo, filename}, fn ->
-        repo
-        |> ImageVision.ModelCache.fetch!(filename)
-        |> Ortex.load()
-      end)
-    end
-
     # Prepares an image for RT-DETR: resize so the longest edge is
     # @input_size, pad with black to @input_size × @input_size in the
     # top-left, normalize with ImageNet mean/std, transpose to CHW,
@@ -272,29 +410,23 @@ if ImageVision.ortex_configured?() do
     # factor needed to map predictions back to the original image.
 
     defp preprocess(%Vimage{} = image) do
-      flattened =
-        image
-        |> Image.flatten!()
-        |> Image.to_colorspace!(:srgb)
+      with {:ok, flattened} <- Image.flatten(image),
+           {:ok, srgb} <- Image.to_colorspace(flattened, :srgb),
+           {:ok, resized} <- Image.thumbnail(srgb, @input_size),
+           {:ok, padded} <- Image.embed(resized, @input_size, @input_size, x: 0, y: 0),
+           {:ok, tensor} <- Image.to_nx(padded, backend: Nx.BinaryBackend) do
+        tensor =
+          tensor
+          |> Nx.as_type(:f32)
+          |> Nx.divide(255.0)
+          |> Nx.transpose(axes: [2, 0, 1])
+          |> Nx.new_axis(0)
 
-      resized = Image.thumbnail!(flattened, @input_size)
-      resized_width = Image.width(resized)
-      resized_height = Image.height(resized)
+        scale_x = Image.width(image) / Image.width(resized)
+        scale_y = Image.height(image) / Image.height(resized)
 
-      padded = Image.embed!(resized, @input_size, @input_size, x: 0, y: 0)
-
-      tensor =
-        padded
-        |> Image.to_nx!(backend: Nx.BinaryBackend)
-        |> Nx.as_type(:f32)
-        |> Nx.divide(255.0)
-        |> Nx.transpose(axes: [2, 0, 1])
-        |> Nx.new_axis(0)
-
-      scale_x = Image.width(image) / resized_width
-      scale_y = Image.height(image) / resized_height
-
-      {tensor, scale_x, scale_y}
+        {:ok, {tensor, scale_x, scale_y}}
+      end
     end
 
     # Converts the raw RT-DETR outputs to a list of detections in

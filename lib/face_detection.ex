@@ -9,8 +9,12 @@ if ImageVision.ortex_configured?() do
 
     ## Quick start
 
-        iex> image = Image.open!("./test/support/images/group.jpg")
-        iex> [%{box: _, score: _, landmarks: _} | _] = Image.FaceDetection.detect(image)
+        iex> image = Image.open!("./test/support/images/elixir_warsaw_meetup.png")
+        iex> {:ok, [%{box: _, score: _, landmarks: _} | _]} = Image.FaceDetection.detect(image)
+
+    Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`,
+    and has a bang variant (`detect!/2`, `crop_largest!/2`, …) that
+    returns the value or raises the error.
 
     ## Default model
 
@@ -31,8 +35,8 @@ if ImageVision.ortex_configured?() do
     original image:
 
         image
-        |> Image.FaceDetection.detect()
-        |> Image.FaceDetection.draw_boxes(image)
+        |> Image.FaceDetection.detect!()
+        |> Image.FaceDetection.draw_boxes!(image)
 
     ## Face-aware crop
 
@@ -63,6 +67,12 @@ if ImageVision.ortex_configured?() do
     @default_nms_iou 0.3
 
     @typedoc """
+    A bounding box `{x, y, width, height}` in pixel coordinates of the
+    original image. `(x, y)` is the top-left corner.
+    """
+    @type box :: {non_neg_integer(), non_neg_integer(), pos_integer(), pos_integer()}
+
+    @typedoc """
     A single detected face.
 
     * `:box` is `{x, y, width, height}` in pixel coordinates of
@@ -75,7 +85,7 @@ if ImageVision.ortex_configured?() do
       corner, left mouth corner — in that order.
     """
     @type face :: %{
-            box: {non_neg_integer(), non_neg_integer(), pos_integer(), pos_integer()},
+            box: box(),
             score: float(),
             landmarks: [{number(), number()}]
           }
@@ -109,19 +119,28 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * A list of `t:face/0` maps, sorted by descending `:score`.
-      Empty list when no face meets the threshold.
+    * `{:ok, faces}` where `faces` is a list of `t:face/0` maps sorted
+      by descending `:score`, empty when no face meets the threshold,
+      or
 
-    ### Examples
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `image` is not an image, `:download_failed` or
+      `:model_load_failed` when the model cannot be fetched or loaded,
+      and `:inference_failed` when the model fails to run.
 
-        iex> image = Image.open!("./test/support/images/group.jpg")
-        iex> faces = Image.FaceDetection.detect(image, min_score: 0.7)
-        iex> is_list(faces) and Enum.all?(faces, &match?(%{box: _, score: _, landmarks: _}, &1))
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/elixir_warsaw_meetup.png")
+        iex> {:ok, faces} = Image.FaceDetection.detect(image, min_score: 0.7)
+        iex> Enum.all?(faces, &match?(%{box: _, score: _, landmarks: _}, &1))
         true
 
     """
-    @spec detect(image :: Vimage.t(), options :: Keyword.t()) :: [face()]
-    def detect(%Vimage{} = image, options \\ []) do
+    @spec detect(image :: Vimage.t(), options :: Keyword.t()) ::
+            {:ok, [face()]} | {:error, Image.Error.t()}
+    def detect(image, options \\ [])
+
+    def detect(%Vimage{} = image, options) do
       min_score = Keyword.get(options, :min_score, @default_min_score)
       nms_iou = Keyword.get(options, :nms_iou, @default_nms_iou)
       repo = Keyword.get(options, :repo, @default_repo)
@@ -136,21 +155,59 @@ if ImageVision.ortex_configured?() do
       # `Orientation = 6/8`) detect the face correctly but report
       # box coordinates that, when applied to the un-rotated
       # buffer, land elsewhere in the frame.
-      image = Image.autorotate!(image)
+      with {:ok, {image, _flags}} <- Image.autorotate(image),
+           {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, model_file),
+           {:ok, {tensor, scale_x, scale_y}} <- preprocess(image),
+           {:ok, outputs} <- ImageVision.Onnx.run(model, tensor) do
+        faces =
+          postprocess(outputs, scale_x, scale_y,
+            min_score: min_score,
+            nms_iou: nms_iou,
+            max_width: Image.width(image),
+            max_height: Image.height(image)
+          )
 
-      model = load_model(repo, model_file)
+        {:ok, faces}
+      end
+    end
 
-      {tensor, scale_x, scale_y} = preprocess(image)
+    def detect(image, _options) do
+      ImageVision.Errors.invalid_image(image, :detect)
+    end
 
-      outputs = Ortex.run(model, tensor)
+    @doc """
+    Detects faces in an image, like `detect/2`, and returns the list
+    or raises.
 
-      outputs
-      |> postprocess(scale_x, scale_y,
-        min_score: min_score,
-        nms_iou: nms_iou,
-        max_width: Image.width(image),
-        max_height: Image.height(image)
-      )
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `detect/2`.
+
+    ### Returns
+
+    * A list of `t:face/0` maps sorted by descending `:score`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `detect/2` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/elixir_warsaw_meetup.png")
+        iex> [%{box: _, score: _, landmarks: _} | _] = Image.FaceDetection.detect!(image)
+
+    """
+    @spec detect!(image :: Vimage.t(), options :: Keyword.t()) :: [face()]
+    def detect!(image, options \\ []) do
+      image
+      |> detect(options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     @doc """
@@ -166,14 +223,54 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * A list of `{x, y, width, height}` tuples in pixel
-      coordinates of the original image.
+    * `{:ok, boxes}` where `boxes` is a list of `{x, y, width, height}`
+      tuples in pixel coordinates of the original image, or
+
+    * `{:error, %Image.Error{}}` with the reasons `detect/2` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/elixir_warsaw_meetup.png")
+        iex> {:ok, [{_x, _y, _width, _height} | _]} = Image.FaceDetection.boxes(image)
 
     """
     @spec boxes(image :: Vimage.t(), options :: Keyword.t()) ::
-            [{non_neg_integer(), non_neg_integer(), pos_integer(), pos_integer()}]
-    def boxes(%Vimage{} = image, options \\ []) do
-      image |> detect(options) |> Enum.map(& &1.box)
+            {:ok, [box()]} | {:error, Image.Error.t()}
+    def boxes(image, options \\ []) do
+      with {:ok, faces} <- detect(image, options) do
+        {:ok, Enum.map(faces, & &1.box)}
+      end
+    end
+
+    @doc """
+    Returns the bounding boxes of detected faces, like `boxes/2`, or
+    raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is forwarded to `detect/2`.
+
+    ### Returns
+
+    * A list of `{x, y, width, height}` tuples.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `detect/2` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/elixir_warsaw_meetup.png")
+        iex> [{_x, _y, _width, _height} | _] = Image.FaceDetection.boxes!(image)
+
+    """
+    @spec boxes!(image :: Vimage.t(), options :: Keyword.t()) :: [box()]
+    def boxes!(image, options \\ []) do
+      image
+      |> boxes(options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     @doc """
@@ -183,7 +280,7 @@ if ImageVision.ortex_configured?() do
     is expanded by `:padding` (a fraction of each face dimension)
     to leave breathing room around the face, then clipped to
     the image bounds. If no face is detected, returns
-    `{:error, :no_face_detected}`.
+    `{:error, %Image.Error{reason: :no_face_detected}}`.
 
     Used as the wire-in point for face-aware crop bias in
     `image_plug` (`gravity: :face`, ImageKit `z-`,
@@ -208,34 +305,102 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * `{:ok, cropped_image}` or
+    * `{:ok, cropped_image}`, or
 
-    * `{:error, :no_face_detected}` if no detection met
-      `:min_score`.
+    * `{:error, %Image.Error{reason: :no_face_detected}}` if no
+      detection met `:min_score`, or
+
+    * `{:error, %Image.Error{}}` with the reasons `detect/2` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/jose.png")
+        iex> {:ok, portrait} = Image.FaceDetection.crop_largest(image, padding: 0.2)
+        iex> Image.width(portrait) < Image.width(image)
+        true
 
     """
     @spec crop_largest(image :: Vimage.t(), options :: Keyword.t()) ::
-            {:ok, Vimage.t()} | {:error, :no_face_detected}
-    def crop_largest(%Vimage{} = image, options \\ []) do
-      padding = Keyword.get(options, :padding, 0.5)
+            {:ok, Vimage.t()} | {:error, Image.Error.t()}
+    def crop_largest(image, options \\ [])
 
+    def crop_largest(%Vimage{} = image, options) do
+      padding = Keyword.get(options, :padding, 0.5)
+      crop_largest(image, padding, options)
+    end
+
+    def crop_largest(image, _options) do
+      ImageVision.Errors.invalid_image(image, :crop_largest)
+    end
+
+    defp crop_largest(image, padding, options) when is_number(padding) and padding >= 0 do
       # Detection runs in the EXIF-rotated frame (see comment in
       # `detect/2`). The crop has to run in the same frame, so we
       # autorotate here too. Cheap no-op when the image has no
       # orientation tag or `Orientation = 1`.
-      image = Image.autorotate!(image)
-      faces = detect(image, options)
-
-      case largest_face(faces) do
-        nil ->
-          {:error, :no_face_detected}
-
-        %{box: {x, y, w, h}} ->
-          {cx, cy, cw, ch} =
-            expand_box(x, y, w, h, padding, Image.width(image), Image.height(image))
-
-          Image.crop(image, cx, cy, cw, ch)
+      with {:ok, {image, _flags}} <- Image.autorotate(image),
+           {:ok, faces} <- detect(image, options) do
+        crop_to_face(image, largest_face(faces), padding)
       end
+    end
+
+    defp crop_largest(_image, padding, _options) do
+      ImageVision.Errors.invalid_argument(
+        padding,
+        :crop_largest,
+        "a non-negative number for :padding"
+      )
+    end
+
+    @doc """
+    Crops the image to the largest detected face, like
+    `crop_largest/2`, and returns the cropped image or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `crop_largest/2`.
+
+    ### Returns
+
+    * The cropped image.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `crop_largest/2` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/jose.png")
+        iex> portrait = Image.FaceDetection.crop_largest!(image, padding: 0.2)
+        iex> Image.width(portrait) < Image.width(image)
+        true
+
+    """
+    @spec crop_largest!(image :: Vimage.t(), options :: Keyword.t()) :: Vimage.t()
+    def crop_largest!(image, options \\ []) do
+      image
+      |> crop_largest(options)
+      |> ImageVision.Errors.unwrap!()
+    end
+
+    defp crop_to_face(_image, nil, _padding) do
+      {:error,
+       Image.Error.exception(
+         reason: :no_face_detected,
+         operation: :crop_largest,
+         message: "No face was detected"
+       )}
+    end
+
+    defp crop_to_face(image, %{box: {x, y, w, h}}, padding) do
+      {cx, cy, cw, ch} = expand_box(x, y, w, h, padding, Image.width(image), Image.height(image))
+      Image.crop(image, cx, cy, cw, ch)
     end
 
     defp largest_face([]), do: nil
@@ -289,11 +454,91 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * The annotated `t:Vix.Vips.Image.t/0`.
+    * `{:ok, annotated_image}`, or
+
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `detections` is not a list of `t:face/0` maps or `image` is
+      not an image.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/jose.png")
+        iex> {:ok, faces} = Image.FaceDetection.detect(image)
+        iex> {:ok, _annotated} = Image.FaceDetection.draw_boxes(faces, image)
 
     """
-    @spec draw_boxes([face()], Vimage.t(), Keyword.t()) :: Vimage.t()
-    def draw_boxes(detections, %Vimage{} = image, options \\ []) do
+    @spec draw_boxes([face()], Vimage.t(), Keyword.t()) ::
+            {:ok, Vimage.t()} | {:error, Image.Error.t()}
+    def draw_boxes(detections, image, options \\ [])
+
+    def draw_boxes(detections, %Vimage{} = image, options) when is_list(detections) do
+      if Enum.all?(detections, &face?/1) do
+        draw_valid_boxes(detections, image, options)
+      else
+        ImageVision.Errors.invalid_argument(detections, :draw_boxes, "a list of face maps")
+      end
+    end
+
+    def draw_boxes(detections, %Vimage{}, _options) do
+      ImageVision.Errors.invalid_argument(detections, :draw_boxes, "a list of face maps")
+    end
+
+    def draw_boxes(_detections, image, _options) do
+      ImageVision.Errors.invalid_image(image, :draw_boxes)
+    end
+
+    @doc """
+    Draws bounding boxes and landmarks onto an image, like
+    `draw_boxes/3`, and returns the annotated image or raises.
+
+    ### Arguments
+
+    * `detections` is the list returned from `detect/2`.
+
+    * `image` is the image upon which detection was run.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `draw_boxes/3`.
+
+    ### Returns
+
+    * The annotated `t:Vix.Vips.Image.t/0`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `draw_boxes/3` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/jose.png")
+        iex> image
+        ...> |> Image.FaceDetection.detect!()
+        ...> |> Image.FaceDetection.draw_boxes!(image)
+        ...> |> Image.width()
+        240
+
+    """
+    @spec draw_boxes!([face()], Vimage.t(), Keyword.t()) :: Vimage.t()
+    def draw_boxes!(detections, image, options \\ []) do
+      detections
+      |> draw_boxes(image, options)
+      |> ImageVision.Errors.unwrap!()
+    end
+
+    defp face?(%{box: {x, y, w, h}, score: score, landmarks: marks})
+         when is_number(x) and is_number(y) and is_number(w) and is_number(h) and
+                is_number(score) and is_list(marks) do
+      true
+    end
+
+    defp face?(_other) do
+      false
+    end
+
+    defp draw_valid_boxes(detections, image, options) do
       color = Keyword.get(options, :color, "#3cb44b")
       stroke_width = Keyword.get(options, :stroke_width, 2)
       radius = Keyword.get(options, :landmark_radius, 3)
@@ -331,8 +576,9 @@ if ImageVision.ortex_configured?() do
       </svg>
       """
 
-      {:ok, overlay} = Image.open(svg, access: :sequential)
-      Image.compose!(image, overlay)
+      with {:ok, overlay} <- Image.open(svg, access: :sequential) do
+        Image.compose(image, overlay)
+      end
     end
 
     defp landmark_svg(_marks, show_landmarks?, _radius, _color)
@@ -348,42 +594,33 @@ if ImageVision.ortex_configured?() do
 
     # --- Internal: model loading + preprocessing + post-processing ---
 
-    defp load_model(repo, model_file) do
-      ImageVision.ModelRegistry.fetch({__MODULE__, repo, model_file}, fn ->
-        repo
-        |> ImageVision.ModelCache.fetch!(model_file)
-        |> Ortex.load()
-      end)
-    end
-
     # Resize to @input_size × @input_size, transpose to NCHW,
     # and add a batch axis. YuNet expects raw `[0, 255]` u8
     # values cast to f32 — no normalisation. Returns the
     # tensor plus the per-axis scale factor needed to map
     # predictions back to the original image.
     defp preprocess(%Vimage{} = image) do
-      flat =
-        image
-        |> Image.flatten!()
-        |> Image.to_colorspace!(:srgb)
+      with {:ok, flat} <- Image.flatten(image),
+           {:ok, srgb} <- Image.to_colorspace(flat, :srgb),
+           {:ok, resized} <- force_resize(srgb),
+           {:ok, tensor} <- Image.to_nx(resized, backend: Nx.BinaryBackend) do
+        tensor =
+          tensor
+          |> Nx.as_type(:f32)
+          |> Nx.transpose(axes: [2, 0, 1])
+          |> Nx.new_axis(0)
 
-      {:ok, resized} =
-        Operation.thumbnail_image(flat, @input_size,
-          height: @input_size,
-          size: :VIPS_SIZE_FORCE
-        )
+        scale_x = Image.width(image) / @input_size
+        scale_y = Image.height(image) / @input_size
 
-      tensor =
-        resized
-        |> Image.to_nx!(backend: Nx.BinaryBackend)
-        |> Nx.as_type(:f32)
-        |> Nx.transpose(axes: [2, 0, 1])
-        |> Nx.new_axis(0)
+        {:ok, {tensor, scale_x, scale_y}}
+      end
+    end
 
-      scale_x = Image.width(image) / @input_size
-      scale_y = Image.height(image) / @input_size
-
-      {tensor, scale_x, scale_y}
+    defp force_resize(image) do
+      image
+      |> Operation.thumbnail_image(@input_size, height: @input_size, size: :VIPS_SIZE_FORCE)
+      |> ImageVision.Errors.wrap_vips(:thumbnail_image)
     end
 
     # YuNet 2023-March emits 12 output tensors in a fixed

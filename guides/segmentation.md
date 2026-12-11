@@ -4,8 +4,11 @@
 
 Two functions cover different use cases:
 
-- `segment/2` — **promptable**: click a point or draw a box to cut out a specific object.
-- `segment_panoptic/2` — **class-labeled**: every region in the image gets a label (`person`, `car`, `sky`…).
+* `segment/2` — **promptable**: click a point or draw a box to cut out a specific object.
+
+* `segment_panoptic/2` — **class-labeled**: every region in the image gets a label (`person`, `car`, `sky`…).
+
+Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`, and has a bang variant (`segment!/2`, `segment_panoptic!/2`, `apply_mask!/2`, `compose_overlay!/3`) that returns the value or raises the error.
 
 ## Promptable segmentation (SAM 2)
 
@@ -14,22 +17,22 @@ Two functions cover different use cases:
 With no prompt, `segment/2` segments whatever is at the centre of the image:
 
 ```elixir
-iex> image = Image.open!("product_photo.jpg")
-iex> %{mask: mask, score: score} = Image.Segmentation.segment(image)
+iex> image = Image.open!("test/support/images/puppy.webp")
+iex> {:ok, %{mask: mask, score: score}} = Image.Segmentation.segment(image)
 iex> score
-0.94
+0.9109082221984863
 ```
 
 ### Segment by point
 
 ```elixir
-iex> %{mask: mask} = Image.Segmentation.segment(image, prompt: {:point, 320, 240})
+iex> {:ok, %{mask: mask}} = Image.Segmentation.segment(image, prompt: {:point, 650, 433})
 ```
 
 ### Segment by bounding box
 
 ```elixir
-iex> %{mask: mask} = Image.Segmentation.segment(image, prompt: {:box, 100, 50, 200, 300})
+iex> {:ok, %{mask: mask}} = Image.Segmentation.segment(image, prompt: {:box, 300, 100, 700, 700})
 ```
 
 The box is `{x, y, width, height}` in pixel coordinates of the original image.
@@ -39,8 +42,8 @@ The box is `{x, y, width, height}` in pixel coordinates of the original image.
 Pass a list of `{:point, x, y}` tuples to guide the model toward a specific object when a single point is ambiguous:
 
 ```elixir
-iex> %{mask: mask} = Image.Segmentation.segment(image,
-...>   prompt: [{:point, 320, 240}, {:point, 340, 260}])
+iex> {:ok, %{mask: mask}} =
+...>   Image.Segmentation.segment(image, prompt: [{:point, 650, 433}, {:point, 700, 450}])
 ```
 
 ### Getting all candidate masks
@@ -48,11 +51,11 @@ iex> %{mask: mask} = Image.Segmentation.segment(image,
 SAM produces three mask candidates for every prompt. Retrieve them all with `multimask: true`:
 
 ```elixir
-iex> masks = Image.Segmentation.segment(image, multimask: true)
+iex> {:ok, masks} = Image.Segmentation.segment(image, multimask: true)
 iex> length(masks)
 3
 iex> hd(masks).score
-0.97
+0.9109082221984863
 ```
 
 ## Class-labeled segmentation (DETR-panoptic)
@@ -60,10 +63,10 @@ iex> hd(masks).score
 `segment_panoptic/2` returns one segment per detected region, each with a class label and a binary mask:
 
 ```elixir
-iex> street = Image.open!("street.jpg")
-iex> segments = Image.Segmentation.segment_panoptic(street)
-iex> Enum.map(segments, & {&1.label, Float.round(&1.score, 2)})
-[{"person", 0.97}, {"car", 0.93}, {"road", 0.88}, {"sky", 0.85}]
+iex> meetup = Image.open!("test/support/images/elixir_warsaw_meetup.png")
+iex> {:ok, segments} = Image.Segmentation.segment_panoptic(meetup)
+iex> segments |> Enum.take(4) |> Enum.map(&{&1.label, Float.round(&1.score, 2)})
+[{"cup", 1.0}, {"person", 1.0}, {"person", 0.99}, {"chair", 0.99}]
 ```
 
 Uses 250 COCO panoptic categories covering everyday objects and background regions.
@@ -75,9 +78,9 @@ Uses 250 COCO panoptic categories covering everyday objects and background regio
 `apply_mask/2` makes the mask the alpha channel — white pixels become opaque, black pixels transparent:
 
 ```elixir
-iex> %{mask: mask} = Image.Segmentation.segment(image)
+iex> {:ok, %{mask: mask}} = Image.Segmentation.segment(image)
 iex> {:ok, cutout} = Image.Segmentation.apply_mask(image, mask)
-iex> Image.save!(cutout, "cutout.png")
+iex> Image.write!(cutout, "cutout.png")
 ```
 
 ### Colour-coded overlay
@@ -85,14 +88,14 @@ iex> Image.save!(cutout, "cutout.png")
 `compose_overlay/3` draws a colour-coded overlay of all segments:
 
 ```elixir
-iex> overlay = Image.Segmentation.compose_overlay(street, segments)
-iex> Image.save!(overlay, "segmented.jpg")
+iex> {:ok, overlay} = Image.Segmentation.compose_overlay(meetup, segments)
+iex> Image.write!(overlay, "segmented.jpg")
 ```
 
 Adjust transparency with `:alpha` (default `0.5`):
 
 ```elixir
-iex> overlay = Image.Segmentation.compose_overlay(street, segments, alpha: 0.3)
+iex> {:ok, overlay} = Image.Segmentation.compose_overlay(meetup, segments, alpha: 0.3)
 ```
 
 ## Using a different model
@@ -103,16 +106,20 @@ Both `segment/2` and `segment_panoptic/2` accept options to swap models. They ar
 
 ```elixir
 # Use a larger SAM 2 variant for better quality on small or thin objects
-iex> Image.Segmentation.segment(image,
-...>   prompt: {:point, 320, 240},
-...>   repo: "SharpAI/sam2-hiera-small-onnx")
+iex> {:ok, %{mask: mask}} =
+...>   Image.Segmentation.segment(image,
+...>     prompt: {:point, 650, 433},
+...>     repo: "SharpAI/sam2-hiera-small-onnx"
+...>   )
 ```
 
 `segment/2` accepts:
 
-- `:repo` — any HuggingFace repo containing a SAM 2 ONNX export with separate encoder and decoder files
-- `:encoder_file` — encoder filename within the repo (default `"encoder.onnx"`)
-- `:decoder_file` — decoder filename within the repo (default `"decoder.onnx"`)
+* `:repo` — any HuggingFace repo containing a SAM 2 ONNX export with separate encoder and decoder files.
+
+* `:encoder_file` — encoder filename within the repo (default `"encoder.onnx"`).
+
+* `:decoder_file` — decoder filename within the repo (default `"decoder.onnx"`).
 
 The protocol matches `SharpAI/sam2-hiera-tiny-onnx` (separate encoder/decoder, the standard SAM 2 ONNX export shape). Repos that bundle both into a single file or use a different I/O layout will not work without changes to the wrapper.
 
@@ -120,16 +127,17 @@ The protocol matches `SharpAI/sam2-hiera-tiny-onnx` (separate encoder/decoder, t
 
 ```elixir
 # Quantized variant — much smaller, some accuracy cost
-iex> Image.Segmentation.segment_panoptic(image, model_file: "onnx/model_quantized.onnx")
+iex> {:ok, segments} = Image.Segmentation.segment_panoptic(image, model_file: "onnx/model_quantized.onnx")
 
 # A different ONNX-exported DETR-panoptic repo
-iex> Image.Segmentation.segment_panoptic(image, repo: "your-org/detr-panoptic-onnx")
+iex> {:ok, segments} = Image.Segmentation.segment_panoptic(image, repo: "your-org/detr-panoptic-onnx")
 ```
 
 `segment_panoptic/2` accepts:
 
-- `:repo` — any HuggingFace repo with a DETR-panoptic ONNX export and a `config.json` providing `id2label`
-- `:model_file` — ONNX filename within the repo (default `"onnx/model.onnx"`)
+* `:repo` — any HuggingFace repo with a DETR-panoptic ONNX export and a `config.json` providing `id2label`.
+
+* `:model_file` — ONNX filename within the repo (default `"onnx/model.onnx"`).
 
 Labels are read from the repo's `config.json`. Where that config has placeholder `LABEL_n` entries, the wrapper falls back to the canonical [COCO panoptic taxonomy](https://github.com/cocodataset/panopticapi/blob/master/panoptic_coco_categories.json), so common stuff classes (`sky-other-merged`, `mountain-merged`, `grass-merged`, …) resolve correctly even on repos with incomplete configs.
 

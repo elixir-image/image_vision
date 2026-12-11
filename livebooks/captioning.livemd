@@ -56,7 +56,7 @@ image =
 ## Generate a caption
 
 ```elixir
-caption = Image.Captioning.caption(image)
+caption = Image.Captioning.caption!(image)
 
 Kino.Layout.grid(
   [

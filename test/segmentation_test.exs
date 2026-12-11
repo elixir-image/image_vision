@@ -1,7 +1,6 @@
 defmodule Image.SegmentationTest do
   use ExUnit.Case, async: false
 
-  @moduletag :ml
   @moduletag :ortex
 
   @corpus_dir Path.join(__DIR__, "support/images/segmentation")
@@ -14,12 +13,14 @@ defmodule Image.SegmentationTest do
   # we load lazily.
 
   describe "segment/2 — SAM 2 promptable segmentation" do
+    @describetag :ml
+
     test "returns a mask and score for every corpus image" do
       for entry <- @corpus do
         image = open_image(entry)
         [cx, cy] = entry["prompt_point"]
 
-        result = Image.Segmentation.segment(image, prompt: {:point, cx, cy})
+        assert {:ok, result} = Image.Segmentation.segment(image, prompt: {:point, cx, cy})
 
         assert %{mask: %Vix.Vips.Image{} = mask, score: score} = result,
                "expected {mask, score} for #{entry["file"]}"
@@ -40,7 +41,7 @@ defmodule Image.SegmentationTest do
         image = open_image(entry)
         [cx, cy] = entry["prompt_point"]
 
-        %{mask: mask} = Image.Segmentation.segment(image, prompt: {:point, cx, cy})
+        %{mask: mask} = Image.Segmentation.segment!(image, prompt: {:point, cx, cy})
 
         total_pixels = entry["width"] * entry["height"]
         {:ok, mask_t} = Image.to_nx(mask, backend: Nx.BinaryBackend)
@@ -57,7 +58,7 @@ defmodule Image.SegmentationTest do
       image = open_image(entry)
       [x, y, w, h] = entry["prompt_box"]
 
-      %{mask: mask} = Image.Segmentation.segment(image, prompt: {:box, x, y, w, h})
+      %{mask: mask} = Image.Segmentation.segment!(image, prompt: {:box, x, y, w, h})
 
       total_pixels = entry["width"] * entry["height"]
       {:ok, mask_t} = Image.to_nx(mask, backend: Nx.BinaryBackend)
@@ -74,7 +75,7 @@ defmodule Image.SegmentationTest do
           image = open_image(entry)
           [cx, cy] = entry["prompt_point"]
 
-          %{mask: pred_mask} = Image.Segmentation.segment(image, prompt: {:point, cx, cy})
+          %{mask: pred_mask} = Image.Segmentation.segment!(image, prompt: {:point, cx, cy})
 
           gt_path = Path.join(@corpus_dir, entry["mask_file"])
           {:ok, gt_mask} = Image.open(gt_path)
@@ -90,10 +91,19 @@ defmodule Image.SegmentationTest do
   end
 
   describe "segment_panoptic/2 — DETR panoptic segmentation" do
+    @describetag :ml
+
+    test "returns {:ok, segments}" do
+      image = open_image(hd(@corpus))
+
+      assert {:ok, [%{label: _, score: _, mask: _} | _]} =
+               Image.Segmentation.segment_panoptic(image)
+    end
+
     test "returns a non-empty list of segments for every corpus image" do
       for entry <- @corpus do
         image = open_image(entry)
-        segments = Image.Segmentation.segment_panoptic(image)
+        segments = Image.Segmentation.segment_panoptic!(image)
 
         assert is_list(segments) and segments != [],
                "expected non-empty segments for #{entry["file"]}"
@@ -103,7 +113,7 @@ defmodule Image.SegmentationTest do
     test "each segment has a string label and a mask with correct dimensions" do
       entry = hd(@corpus)
       image = open_image(entry)
-      segments = Image.Segmentation.segment_panoptic(image)
+      segments = Image.Segmentation.segment_panoptic!(image)
 
       for %{label: label, mask: mask} <- segments do
         assert is_binary(label), "label should be a string, got #{inspect(label)}"
@@ -117,7 +127,7 @@ defmodule Image.SegmentationTest do
       for entry <- @corpus do
         image = open_image(entry)
         expected = entry["coco_class"]
-        segments = Image.Segmentation.segment_panoptic(image)
+        segments = Image.Segmentation.segment_panoptic!(image)
         labels = Enum.map(segments, & &1.label)
 
         assert Enum.any?(labels, &(&1 == expected)),
@@ -129,11 +139,101 @@ defmodule Image.SegmentationTest do
       entry = hd(@corpus)
       image = open_image(entry)
 
-      all_segments = Image.Segmentation.segment_panoptic(image, min_score: 0.1)
-      high_segments = Image.Segmentation.segment_panoptic(image, min_score: 0.9)
+      all_segments = Image.Segmentation.segment_panoptic!(image, min_score: 0.1)
+      high_segments = Image.Segmentation.segment_panoptic!(image, min_score: 0.9)
 
       assert length(all_segments) >= length(high_segments),
              "higher min_score should return fewer or equal segments"
+    end
+  end
+
+  describe "segment/2 with :multimask" do
+    @describetag :ml
+
+    test "returns up to three masks sorted by descending score" do
+      image = open_image(hd(@corpus))
+
+      assert {:ok, [_ | _] = results} = Image.Segmentation.segment(image, multimask: true)
+      assert length(results) <= 3
+      scores = Enum.map(results, & &1.score)
+      assert scores == Enum.sort(scores, :desc)
+
+      assert {:ok, []} = Image.Segmentation.segment(image, multimask: true, min_score: 1.1)
+    end
+  end
+
+  describe "apply_mask/2 and compose_overlay/3" do
+    @describetag :ml
+
+    test "apply_mask/2 adds the mask as an alpha band" do
+      image = open_image(hd(@corpus))
+      %{mask: mask} = Image.Segmentation.segment!(image)
+
+      assert {:ok, cutout} = Image.Segmentation.apply_mask(image, mask)
+      assert Image.has_alpha?(cutout)
+      assert Image.has_alpha?(Image.Segmentation.apply_mask!(image, mask))
+    end
+
+    test "compose_overlay/3 returns an image the size of the original" do
+      image = open_image(hd(@corpus))
+      segments = Image.Segmentation.segment_panoptic!(image)
+
+      assert {:ok, overlay} = Image.Segmentation.compose_overlay(image, segments)
+      assert Image.width(overlay) == Image.width(image)
+      assert %Vix.Vips.Image{} = Image.Segmentation.compose_overlay!(image, segments, alpha: 1.0)
+    end
+  end
+
+  describe "invalid input" do
+    # These return before any model is loaded, so they are not tagged
+    # :ml and run in every CI row.
+
+    test "a non-image returns :invalid_argument" do
+      image = open_image(hd(@corpus))
+
+      for bad <- [nil, "", :"", %{}, 42] do
+        assert {:error, %Image.Error{reason: :invalid_argument}} = Image.Segmentation.segment(bad)
+
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.Segmentation.segment_panoptic(bad)
+
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.Segmentation.apply_mask(bad, image)
+
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.Segmentation.apply_mask(image, bad)
+
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.Segmentation.compose_overlay(bad, [])
+      end
+
+      assert_raise Image.Error, fn -> Image.Segmentation.segment!(nil) end
+      assert_raise Image.Error, fn -> Image.Segmentation.segment_panoptic!(nil) end
+      assert_raise Image.Error, fn -> Image.Segmentation.apply_mask!(nil, image) end
+      assert_raise Image.Error, fn -> Image.Segmentation.compose_overlay!(nil, []) end
+    end
+
+    test "an invalid prompt returns :invalid_argument" do
+      image = open_image(hd(@corpus))
+
+      for bad <- [nil, "", {:point, "1", 2}, {:box, 0, 0, 1}, [], [{:point, 1, 2}, :x], :centre] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Segmentation.segment(image, prompt: bad)
+      end
+    end
+
+    test "invalid segments or alpha return :invalid_argument" do
+      image = open_image(hd(@corpus))
+
+      for bad <- [nil, "segments", [%{}], [%{mask: "mask"}]] do
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.Segmentation.compose_overlay(image, bad)
+      end
+
+      for bad <- [nil, "0.5", -0.1, 1.5] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Segmentation.compose_overlay(image, [], alpha: bad)
+      end
     end
   end
 

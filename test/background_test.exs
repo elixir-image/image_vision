@@ -1,15 +1,16 @@
 defmodule Image.BackgroundTest do
   use ExUnit.Case, async: false
 
-  @moduletag :ml
   @moduletag :ortex
 
   @image_path Path.join(__DIR__, "support/images/puppy.webp")
 
   describe "mask/2" do
+    @describetag :ml
+
     test "returns a single-band mask at original image dimensions" do
       image = Image.open!(@image_path)
-      mask = Image.Background.mask(image)
+      assert {:ok, mask} = Image.Background.mask(image)
 
       assert match?(%Vix.Vips.Image{}, mask)
       assert Image.bands(mask) == 1
@@ -19,7 +20,7 @@ defmodule Image.BackgroundTest do
 
     test "mask covers a meaningful but not overwhelming fraction of pixels" do
       image = Image.open!(@image_path)
-      mask = Image.Background.mask(image)
+      mask = Image.Background.mask!(image)
 
       total_pixels = Image.width(mask) * Image.height(mask)
       {:ok, mask_t} = Image.to_nx(mask, backend: Nx.BinaryBackend)
@@ -43,6 +44,8 @@ defmodule Image.BackgroundTest do
   end
 
   describe "remove/2" do
+    @describetag :ml
+
     test "returns an image with an alpha channel at original dimensions" do
       image = Image.open!(@image_path)
 
@@ -52,6 +55,7 @@ defmodule Image.BackgroundTest do
       assert Image.has_alpha?(cutout)
       assert Image.width(cutout) == Image.width(image)
       assert Image.height(cutout) == Image.height(image)
+      assert Image.has_alpha?(Image.Background.remove!(image))
     end
 
     test "alpha channel reflects foreground confidence (not all opaque, not all transparent)" do
@@ -70,6 +74,21 @@ defmodule Image.BackgroundTest do
 
       assert opaque / total > 0.02,
              "alpha is too uniformly transparent — foreground not preserved"
+    end
+  end
+
+  describe "invalid input" do
+    # These return before any model is loaded, so they are not tagged
+    # :ml and run in every CI row.
+
+    test "a non-image returns :invalid_argument" do
+      for bad <- [nil, "", :"", %{}, 42] do
+        assert {:error, %Image.Error{reason: :invalid_argument}} = Image.Background.mask(bad)
+        assert {:error, %Image.Error{reason: :invalid_argument}} = Image.Background.remove(bad)
+      end
+
+      assert_raise Image.Error, fn -> Image.Background.remove!(nil) end
+      assert_raise Image.Error, fn -> Image.Background.mask!(nil) end
     end
   end
 end

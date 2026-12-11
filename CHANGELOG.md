@@ -2,9 +2,21 @@
 
 ## [0.6.0] Unreleased
 
+### Breaking changes
+
+* Every public function returns `{:ok, value}` or `{:error, %Image.Error{}}`, including `detect/2`, `segment/2`, `labels/2`, `classify/3`, `caption/2` and `mask/2`, which returned bare values. Bad input, a failed download or a failed inference is an error, never a raise.
+
+* `Image.FaceDetection.crop_largest/2` returns `%Image.Error{reason: :no_face_detected}` instead of the bare `:no_face_detected` atom.
+
 ### Added
 
+* A bang variant of every public function (`detect!/2`, `segment!/2`, `labels!/2`, …) that returns the value or raises `Image.Error`.
+
 * `ImageVision.ModelRegistry` keeps loaded models in a supervised ETS table, replacing lazy `:persistent_term` writes. A host can own it with `runtime: false`.
+
+### Fixed
+
+* A Bumblebee-backed call whose serving is not running returns `:serving_not_started` instead of exiting. `compose_overlay/3` reports a failed overlay instead of skipping it.
 
 ## [0.5.0] 2026-12-11
 

@@ -18,7 +18,7 @@ defmodule Image.CaptioningTest do
   describe "caption/2" do
     test "returns a non-empty string for a real image" do
       image = Image.open!(Path.join(@images, "puppy.webp"))
-      caption = Image.Captioning.caption(image)
+      assert {:ok, caption} = Image.Captioning.caption(image)
 
       assert is_binary(caption)
       assert byte_size(caption) > 0
@@ -28,18 +28,47 @@ defmodule Image.CaptioningTest do
       puppy = Image.open!(Path.join(@images, "puppy.webp"))
       car = Image.open!(Path.join(@images, "lamborghini-forsennato-concept.jpg"))
 
-      puppy_caption = Image.Captioning.caption(puppy)
-      car_caption = Image.Captioning.caption(car)
+      puppy_caption = Image.Captioning.caption!(puppy)
+      car_caption = Image.Captioning.caption!(car)
 
       assert puppy_caption != car_caption
     end
 
     test "puppy image caption mentions a dog-related concept" do
       image = Image.open!(Path.join(@images, "puppy.webp"))
-      caption = Image.Captioning.caption(image) |> String.downcase()
+
+      caption =
+        image
+        |> Image.Captioning.caption!()
+        |> String.downcase()
 
       assert Enum.any?(~w(dog puppy spaniel canine), &String.contains?(caption, &1)),
              "expected dog-related word in caption: #{inspect(caption)}"
     end
+  end
+end
+
+defmodule Image.CaptioningInputTest do
+  # Bad input returns before any serving is called, so these tests need
+  # no model, are not tagged :ml, and run in every CI row.
+  use ExUnit.Case, async: true
+
+  @image Path.join(__DIR__, "support/images/cat.png")
+
+  test "a non-image returns :invalid_argument" do
+    for bad <- [nil, "", :"", %{}, 42] do
+      assert {:error, %Image.Error{reason: :invalid_argument}} = Image.Captioning.caption(bad)
+    end
+
+    assert_raise Image.Error, fn -> Image.Captioning.caption!(nil) end
+  end
+
+  test "a serving that is not running returns :serving_not_started" do
+    image = Image.open!(@image)
+
+    assert {:error, %Image.Error{reason: :serving_not_started, value: :no_such_serving}} =
+             Image.Captioning.caption(image, server: :no_such_serving)
+
+    assert_raise Image.Error, fn -> Image.Captioning.caption!(image, server: :no_such_serving) end
   end
 end

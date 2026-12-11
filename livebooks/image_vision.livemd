@@ -53,7 +53,7 @@ image =
 
 predictions =
   image
-  |> Image.Classification.classify()
+  |> Image.Classification.classify!()
   |> Map.get(:predictions)
   |> Enum.take(5)
   |> Enum.map(fn %{label: label, score: score} ->
@@ -77,14 +77,14 @@ image =
   |> Kino.Input.read()
   |> Image.from_kino!()
 
-detections = Image.Detection.detect(image)
+detections = Image.Detection.detect!(image)
 ```
 
 ```elixir
 # Draw bounding boxes and labels using the library helper.
 # See Image.Detection.draw_bbox_with_labels/3 for tunable options
 # (`:opacity`, `:stroke_width`, `:font_size`, `:palette`).
-Image.Detection.draw_bbox_with_labels(detections, image)
+Image.Detection.draw_bbox_with_labels!(detections, image)
 ```
 
 ```elixir
@@ -118,10 +118,10 @@ image =
   |> Kino.Input.read()
   |> Image.from_kino!()
 
-segments = Image.Segmentation.segment_panoptic(image)
+segments = Image.Segmentation.segment_panoptic!(image)
 
 # Render a coloured overlay — one colour per segment label.
-overlay = Image.Segmentation.compose_overlay(image, segments)
+overlay = Image.Segmentation.compose_overlay!(image, segments)
 
 Kino.Layout.grid(
   [
@@ -165,7 +165,7 @@ cx = div(width, 2)
 cy = div(height, 2)
 
 %{mask: mask, score: score} =
-  Image.Segmentation.segment(image, prompt: {:point, cx, cy})
+  Image.Segmentation.segment!(image, prompt: {:point, cx, cy})
 
 IO.puts("Mask score: #{Float.round(score, 3)}")
 

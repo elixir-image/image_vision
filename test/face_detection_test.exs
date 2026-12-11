@@ -1,7 +1,6 @@
 defmodule Image.FaceDetectionTest do
   use ExUnit.Case, async: false
 
-  @moduletag :ml
   @moduletag :ortex
 
   # Fixtures pinned to the smallest face count we expect at the
@@ -34,10 +33,11 @@ defmodule Image.FaceDetectionTest do
   @no_face_image Path.join(__DIR__, "support/images/lamborghini-forsennato-concept.jpg")
 
   describe "detect/2 — face images" do
+    @describetag :ml
     test "every fixture meets its minimum-face count at the default threshold" do
       for %{path: path, min_faces: min_faces, kind: kind} <- @face_corpus do
         image = Image.open!(path)
-        faces = Image.FaceDetection.detect(image)
+        faces = Image.FaceDetection.detect!(image)
 
         assert length(faces) >= min_faces,
                "expected ≥ #{min_faces} #{kind} faces in #{Path.basename(path)}, got #{length(faces)}"
@@ -50,7 +50,7 @@ defmodule Image.FaceDetectionTest do
         max_w = Image.width(image)
         max_h = Image.height(image)
 
-        faces = Image.FaceDetection.detect(image)
+        faces = Image.FaceDetection.detect!(image)
 
         for %{box: {x, y, w, h}, score: score, landmarks: marks} <- faces do
           assert is_integer(x) and x >= 0
@@ -74,8 +74,8 @@ defmodule Image.FaceDetectionTest do
     test "min_score option filters detections" do
       image = Image.open!(hd(@face_corpus).path)
 
-      lo = Image.FaceDetection.detect(image, min_score: 0.1)
-      hi = Image.FaceDetection.detect(image, min_score: 0.99)
+      {:ok, lo} = Image.FaceDetection.detect(image, min_score: 0.1)
+      {:ok, hi} = Image.FaceDetection.detect(image, min_score: 0.99)
 
       assert length(lo) >= length(hi)
 
@@ -87,7 +87,11 @@ defmodule Image.FaceDetectionTest do
     test "results are sorted by descending confidence" do
       for %{path: path} <- @face_corpus do
         image = Image.open!(path)
-        scores = image |> Image.FaceDetection.detect() |> Enum.map(& &1.score)
+
+        scores =
+          image
+          |> Image.FaceDetection.detect!()
+          |> Enum.map(& &1.score)
 
         assert scores == Enum.sort(scores, :desc)
       end
@@ -95,9 +99,10 @@ defmodule Image.FaceDetectionTest do
   end
 
   describe "detect/2 — no-face image" do
+    @describetag :ml
     test "returns empty (or near-empty) for a non-face image" do
       image = Image.open!(@no_face_image)
-      faces = Image.FaceDetection.detect(image)
+      assert {:ok, faces} = Image.FaceDetection.detect(image)
 
       assert is_list(faces)
       # YuNet may produce zero or a small number of low-confidence
@@ -110,17 +115,17 @@ defmodule Image.FaceDetectionTest do
   end
 
   describe "boxes/2" do
+    @describetag :ml
     test "returns just the bounding-box tuples" do
       image = Image.open!(hd(@face_corpus).path)
-      boxes = Image.FaceDetection.boxes(image)
-
-      assert is_list(boxes)
-      assert boxes != []
+      assert {:ok, [_ | _] = boxes} = Image.FaceDetection.boxes(image)
       assert Enum.all?(boxes, &match?({_, _, _, _}, &1))
+      assert Image.FaceDetection.boxes!(image) == boxes
     end
   end
 
   describe "crop_largest/2" do
+    @describetag :ml
     test "returns a cropped image for every face-bearing fixture" do
       for %{path: path} <- @face_corpus do
         image = Image.open!(path)
@@ -147,8 +152,12 @@ defmodule Image.FaceDetectionTest do
     test "returns :no_face_detected when no face meets the threshold" do
       image = Image.open!(@no_face_image)
 
-      assert {:error, :no_face_detected} =
+      assert {:error, %Image.Error{reason: :no_face_detected}} =
                Image.FaceDetection.crop_largest(image, min_score: 0.99)
+
+      assert_raise Image.Error, fn ->
+        Image.FaceDetection.crop_largest!(image, min_score: 0.99)
+      end
     end
 
     test "crop honours EXIF orientation — regression: iPhone photos cropped on wrong region" do
@@ -192,9 +201,10 @@ defmodule Image.FaceDetectionTest do
   end
 
   describe "draw_boxes/3" do
+    @describetag :ml
     test "returns a same-size Vimage when given an empty detection list" do
       image = Image.open!(hd(@face_corpus).path)
-      annotated = Image.FaceDetection.draw_boxes([], image)
+      assert {:ok, annotated} = Image.FaceDetection.draw_boxes([], image)
 
       assert match?(%Vix.Vips.Image{}, annotated)
       assert Image.width(annotated) == Image.width(image)
@@ -204,21 +214,59 @@ defmodule Image.FaceDetectionTest do
     test "draws boxes for real detections without crashing" do
       for %{path: path} <- @face_corpus do
         image = Image.open!(path)
-        faces = Image.FaceDetection.detect(image)
-        annotated = Image.FaceDetection.draw_boxes(faces, image)
-
-        assert match?(%Vix.Vips.Image{}, annotated)
+        faces = Image.FaceDetection.detect!(image)
+        assert {:ok, %Vix.Vips.Image{}} = Image.FaceDetection.draw_boxes(faces, image)
+        assert %Vix.Vips.Image{} = Image.FaceDetection.draw_boxes!(faces, image)
       end
     end
 
     test "show_landmarks?: false skips landmark dots" do
       image = Image.open!(hd(@face_corpus).path)
-      faces = Image.FaceDetection.detect(image)
+      faces = Image.FaceDetection.detect!(image)
 
-      assert match?(
-               %Vix.Vips.Image{},
+      assert {:ok, %Vix.Vips.Image{}} =
                Image.FaceDetection.draw_boxes(faces, image, show_landmarks?: false)
-             )
+    end
+  end
+
+  describe "invalid input" do
+    # These return before any model is loaded, so they are not tagged
+    # :ml and run in every CI row.
+
+    test "a non-image returns :invalid_argument from every function" do
+      for bad <- [nil, "", :"", %{}, 42] do
+        assert {:error, %Image.Error{reason: :invalid_argument}} = Image.FaceDetection.detect(bad)
+        assert {:error, %Image.Error{reason: :invalid_argument}} = Image.FaceDetection.boxes(bad)
+
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.FaceDetection.crop_largest(bad)
+
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.FaceDetection.draw_boxes([], bad)
+      end
+    end
+
+    test "the bang variants raise Image.Error" do
+      assert_raise Image.Error, fn -> Image.FaceDetection.detect!(nil) end
+      assert_raise Image.Error, fn -> Image.FaceDetection.crop_largest!(nil) end
+    end
+
+    test "an invalid :padding returns :invalid_argument" do
+      image = Image.open!(@no_face_image)
+
+      for padding <- [nil, "0.5", -1] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^padding}} =
+                 Image.FaceDetection.crop_largest(image, padding: padding)
+      end
+    end
+
+    test "invalid detections return :invalid_argument" do
+      image = Image.open!(@no_face_image)
+
+      for bad <- [nil, "faces", [%{}], [%{box: nil, score: 1.0, landmarks: []}]] do
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.FaceDetection.draw_boxes(bad, image)
+      end
     end
   end
 end

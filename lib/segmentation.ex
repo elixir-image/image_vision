@@ -17,24 +17,30 @@ if ImageVision.ortex_configured?() do
     ## Quick start
 
         # Mask the object at the centre of the image
-        iex> image = Image.open!("photo.jpg")
-        iex> %{mask: mask, score: _} = Image.Segmentation.segment(image)
+        iex> image = Image.open!("./test/support/images/puppy.webp")
+        iex> {:ok, %{mask: mask, score: _}} = Image.Segmentation.segment(image)
 
         # Mask the object at a specific point
-        iex> %{mask: mask} = Image.Segmentation.segment(image, prompt: {:point, 320, 240})
+        iex> {:ok, %{mask: mask}} = Image.Segmentation.segment(image, prompt: {:point, 650, 433})
 
         # Class-label every region
-        iex> segments = Image.Segmentation.segment_panoptic(image)
-        iex> Enum.map(segments, & &1.label)
-        ["person", "car", "road", "sky"]
+        iex> meetup = Image.open!("./test/support/images/elixir_warsaw_meetup.png")
+        iex> {:ok, segments} = Image.Segmentation.segment_panoptic(meetup)
+        iex> segments |> Enum.map(& &1.label) |> Enum.uniq() |> Enum.take(3)
+        ["cup", "person", "chair"]
 
     ## Composing results with an image
 
         # Make the masked object the only visible content (alpha mask)
-        iex> cutout = Image.Segmentation.apply_mask(image, mask)
+        iex> {:ok, cutout} = Image.Segmentation.apply_mask(image, mask)
 
         # Colour-coded overlay of all segments
-        iex> overlay = Image.Segmentation.compose_overlay(image, segments)
+        iex> {:ok, overlay} = Image.Segmentation.compose_overlay(meetup, segments)
+
+    Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`,
+    and has a bang variant (`segment!/2`, `segment_panoptic!/2`,
+    `apply_mask!/2`, `compose_overlay!/3`) that returns the value or
+    raises the error.
 
     ## Default models
 
@@ -230,6 +236,18 @@ if ImageVision.ortex_configured?() do
     @imagenet_mean [0.485, 0.456, 0.406]
     @imagenet_std [0.229, 0.224, 0.225]
 
+    # Colours `compose_overlay/3` cycles through, one per segment.
+    @overlay_colors [
+      [255, 0, 0],
+      [0, 255, 0],
+      [0, 0, 255],
+      [255, 165, 0],
+      [128, 0, 128],
+      [0, 255, 255],
+      [255, 20, 147],
+      [0, 128, 0]
+    ]
+
     @typedoc """
     A segmented region returned by `segment_panoptic/2`.
 
@@ -295,70 +313,95 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * A `t:mask_result/0` map when `:multimask` is `false`.
+    * `{:ok, mask_result}` with a `t:mask_result/0` map when
+      `:multimask` is `false`, or
 
-    * A list of `t:mask_result/0` maps sorted by descending `:score`
-      when `:multimask` is `true`.
+    * `{:ok, mask_results}` with a list of `t:mask_result/0` maps
+      sorted by descending `:score` when `:multimask` is `true`, or
 
-    ### Examples
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `image` is not an image or `:prompt` is not one of the forms
+      above, `:download_failed` or `:model_load_failed` when a model
+      cannot be fetched or loaded, and `:inference_failed` when a model
+      fails to run.
+
+    ### Example
 
         iex> image = Image.open!("./test/support/images/puppy.webp")
-        iex> %{score: score, mask: mask} = Image.Segmentation.segment(image)
+        iex> {:ok, %{score: score, mask: mask}} = Image.Segmentation.segment(image)
         iex> score > 0.0
         true
         iex> match?(%Vix.Vips.Image{}, mask)
         true
 
     """
-    @spec segment(Vimage.t(), Keyword.t()) :: mask_result() | [mask_result()]
-    def segment(%Vimage{} = image, options \\ []) do
+    @spec segment(Vimage.t(), Keyword.t()) ::
+            {:ok, mask_result() | [mask_result()]} | {:error, Image.Error.t()}
+    def segment(image, options \\ [])
+
+    def segment(%Vimage{} = image, options) do
       prompt = Keyword.get(options, :prompt, :auto)
-      multimask = Keyword.get(options, :multimask, false)
-      min_score = Keyword.get(options, :min_score, 0.0)
       repo = Keyword.get(options, :repo, @sam_repo)
       encoder_file = Keyword.get(options, :encoder_file, @sam_encoder_file)
       decoder_file = Keyword.get(options, :decoder_file, @sam_decoder_file)
-
-      encoder = load_model(repo, encoder_file)
-      decoder = load_model(repo, decoder_file)
-
-      {preprocessed, resized_w, resized_h} = sam_preprocess(image)
-      {image_embed, high_res_feats_0, high_res_feats_1} = sam_encode(encoder, preprocessed)
 
       orig_w = Image.width(image)
       orig_h = Image.height(image)
       input_scale = max(orig_w, orig_h) / @sam_input_size
 
-      {point_coords, point_labels} =
-        encode_sam_prompt(prompt, orig_w, orig_h, input_scale)
-
-      {masks_raw, iou_preds} =
-        sam_decode(
-          decoder,
-          image_embed,
-          high_res_feats_0,
-          high_res_feats_1,
-          point_coords,
-          point_labels
-        )
-
-      # masks_raw: [1, 3, 256, 256]; upscale each to original image size
-      if multimask do
-        Enum.map(0..2, fn i ->
-          score = Nx.to_number(iou_preds[0][i])
-          mask_tensor = masks_raw[0][i]
-          mask = sam_mask_to_image(mask_tensor, orig_w, orig_h, resized_w, resized_h)
-          %{score: score, mask: mask}
-        end)
-        |> Enum.filter(fn %{score: s} -> s >= min_score end)
-        |> Enum.sort_by(& &1.score, :desc)
-      else
-        best_idx = iou_preds[0] |> Nx.argmax() |> Nx.to_number()
-        score = Nx.to_number(iou_preds[0][best_idx])
-        mask_tensor = masks_raw[0][best_idx]
-        mask = sam_mask_to_image(mask_tensor, orig_w, orig_h, resized_w, resized_h)
-        %{score: score, mask: mask}
+      with {:ok, {point_coords, point_labels}} <-
+             encode_sam_prompt(prompt, orig_w, orig_h, input_scale),
+           {:ok, encoder} <- ImageVision.Onnx.load_cached(__MODULE__, repo, encoder_file),
+           {:ok, decoder} <- ImageVision.Onnx.load_cached(__MODULE__, repo, decoder_file),
+           {:ok, {preprocessed, resized_w, resized_h}} <- sam_preprocess(image),
+           {:ok, embeddings} <- sam_encode(encoder, preprocessed),
+           {:ok, {masks_raw, iou_preds}} <-
+             sam_decode(decoder, embeddings, point_coords, point_labels) do
+        geometry = {orig_w, orig_h, resized_w, resized_h}
+        sam_results(masks_raw, iou_preds, geometry, options)
       end
+    end
+
+    def segment(image, _options) do
+      ImageVision.Errors.invalid_image(image, :segment)
+    end
+
+    @doc """
+    Segments an object in an image using SAM 2, like `segment/2`, and
+    returns the mask result or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `segment/2`.
+
+    ### Returns
+
+    * A `t:mask_result/0` map, or a list of them when `:multimask` is
+      `true`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `segment/2` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/puppy.webp")
+        iex> %{score: _, mask: mask} = Image.Segmentation.segment!(image)
+        iex> Image.bands(mask)
+        1
+
+    """
+    @spec segment!(Vimage.t(), Keyword.t()) :: mask_result() | [mask_result()]
+    def segment!(image, options \\ []) do
+      image
+      |> segment(options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     # --- Public API: segment_panoptic/2 (DETR-panoptic) ----------------
@@ -391,42 +434,87 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * A list of `t:segment/0` maps sorted by descending `:score`.
-      May be empty if no segment meets `:min_score`.
+    * `{:ok, segments}` where `segments` is a list of `t:segment/0`
+      maps sorted by descending `:score`. It may be empty if no segment
+      meets `:min_score`, or
 
-    ### Examples
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `image` is not an image, `:download_failed` or
+      `:model_load_failed` when the model or its label map cannot be
+      fetched or loaded, and `:inference_failed` when the model fails
+      to run.
+
+    ### Example
 
         iex> image = Image.open!("./test/support/images/puppy.webp")
-        iex> segments = Image.Segmentation.segment_panoptic(image)
-        iex> is_list(segments)
-        true
+        iex> {:ok, segments} = Image.Segmentation.segment_panoptic(image)
         iex> Enum.all?(segments, &match?(%{label: _, score: _, mask: _}, &1))
         true
 
     """
-    @spec segment_panoptic(Vimage.t(), Keyword.t()) :: [segment()]
-    def segment_panoptic(%Vimage{} = image, options \\ []) do
+    @spec segment_panoptic(Vimage.t(), Keyword.t()) ::
+            {:ok, [segment()]} | {:error, Image.Error.t()}
+    def segment_panoptic(image, options \\ [])
+
+    def segment_panoptic(%Vimage{} = image, options) do
       min_score = Keyword.get(options, :min_score, @default_min_score)
       repo = Keyword.get(options, :repo, @detr_repo)
       model_file = Keyword.get(options, :model_file, @detr_model_file)
 
-      model = load_model(repo, model_file)
-      id2label = load_detr_labels(repo)
+      with {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, model_file),
+           {:ok, id2label} <- load_detr_labels(repo),
+           {:ok, batch} <- detr_preprocess(image),
+           {:ok, {logits, _pred_boxes, pred_masks}} <- ImageVision.Onnx.run(model, batch) do
+        logits = Nx.backend_transfer(logits, Nx.BinaryBackend)
+        pred_masks = Nx.backend_transfer(pred_masks, Nx.BinaryBackend)
 
-      orig_w = Image.width(image)
-      orig_h = Image.height(image)
+        detr_postprocess(logits, pred_masks, id2label,
+          orig_w: Image.width(image),
+          orig_h: Image.height(image),
+          min_score: min_score
+        )
+      end
+    end
 
-      {batch, _input_h, _input_w} = detr_preprocess(image)
+    def segment_panoptic(image, _options) do
+      ImageVision.Errors.invalid_image(image, :segment_panoptic)
+    end
 
-      {logits, _pred_boxes, pred_masks} = Ortex.run(model, batch)
-      logits = Nx.backend_transfer(logits, Nx.BinaryBackend)
-      pred_masks = Nx.backend_transfer(pred_masks, Nx.BinaryBackend)
+    @doc """
+    Segments and labels every region in an image, like
+    `segment_panoptic/2`, and returns the segments or raises.
 
-      detr_postprocess(logits, pred_masks, id2label,
-        orig_w: orig_w,
-        orig_h: orig_h,
-        min_score: min_score
-      )
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `segment_panoptic/2`.
+
+    ### Returns
+
+    * A list of `t:segment/0` maps sorted by descending `:score`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `segment_panoptic/2` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/puppy.webp")
+        iex> segments = Image.Segmentation.segment_panoptic!(image)
+        iex> is_list(segments)
+        true
+
+    """
+    @spec segment_panoptic!(Vimage.t(), Keyword.t()) :: [segment()]
+    def segment_panoptic!(image, options \\ []) do
+      image
+      |> segment_panoptic(options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     # --- Public API: helpers --------------------------------------------
@@ -450,12 +538,13 @@ if ImageVision.ortex_configured?() do
 
     * `{:ok, image}` — an RGBA `t:Vix.Vips.Image.t/0`, or
 
-    * `{:error, reason}`.
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `image` or `mask` is not an image.
 
-    ### Examples
+    ### Example
 
         iex> image = Image.open!("./test/support/images/puppy.webp")
-        iex> %{mask: mask} = Image.Segmentation.segment(image)
+        iex> {:ok, %{mask: mask}} = Image.Segmentation.segment(image)
         iex> {:ok, cutout} = Image.Segmentation.apply_mask(image, mask)
         iex> Image.bands(cutout)
         4
@@ -468,6 +557,50 @@ if ImageVision.ortex_configured?() do
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb) do
         Image.add_alpha(srgb, mask)
       end
+    end
+
+    def apply_mask(%Vimage{}, mask) do
+      ImageVision.Errors.invalid_image(mask, :apply_mask)
+    end
+
+    def apply_mask(image, _mask) do
+      ImageVision.Errors.invalid_image(image, :apply_mask)
+    end
+
+    @doc """
+    Applies a mask as the alpha channel of an image, like
+    `apply_mask/2`, and returns the result or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `mask` is a single-band `t:Vix.Vips.Image.t/0` of the same
+      dimensions.
+
+    ### Returns
+
+    * An RGBA `t:Vix.Vips.Image.t/0`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `apply_mask/2` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/puppy.webp")
+        iex> %{mask: mask} = Image.Segmentation.segment!(image)
+        iex> image
+        ...> |> Image.Segmentation.apply_mask!(mask)
+        ...> |> Image.has_alpha?()
+        true
+
+    """
+    @spec apply_mask!(Vimage.t(), Vimage.t()) :: Vimage.t()
+    def apply_mask!(image, mask) do
+      image
+      |> apply_mask(mask)
+      |> ImageVision.Errors.unwrap!()
     end
 
     @doc """
@@ -492,56 +625,123 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * The annotated `t:Vix.Vips.Image.t/0`.
+    * `{:ok, annotated_image}`, or
 
-    ### Examples
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `image` is not an image, `segments` is not a list of maps
+      with a `:mask` image, or `:alpha` is not a number in
+      `[0.0, 1.0]`.
+
+    ### Example
 
         iex> image = Image.open!("./test/support/images/puppy.webp")
-        iex> segments = Image.Segmentation.segment_panoptic(image)
-        iex> overlay = Image.Segmentation.compose_overlay(image, segments)
+        iex> {:ok, segments} = Image.Segmentation.segment_panoptic(image)
+        iex> {:ok, overlay} = Image.Segmentation.compose_overlay(image, segments)
         iex> match?(%Vix.Vips.Image{}, overlay)
         true
 
     """
     @spec compose_overlay(Vimage.t(), [segment() | mask_result()], Keyword.t()) ::
-            Vimage.t()
-    @dialyzer {:nowarn_function, {:compose_overlay, 3}}
-    def compose_overlay(%Vimage{} = image, segments, options \\ []) do
+            {:ok, Vimage.t()} | {:error, Image.error()}
+    def compose_overlay(image, segments, options \\ [])
+
+    def compose_overlay(%Vimage{} = image, segments, options) when is_list(segments) do
       alpha = Keyword.get(options, :alpha, 0.5)
-      opacity = round(alpha * 255)
 
-      overlay_colors = [
-        [255, 0, 0],
-        [0, 255, 0],
-        [0, 0, 255],
-        [255, 165, 0],
-        [128, 0, 128],
-        [0, 255, 255],
-        [255, 20, 147],
-        [0, 128, 0]
-      ]
+      cond do
+        not Enum.all?(segments, &segment_with_mask?/1) ->
+          ImageVision.Errors.invalid_argument(
+            segments,
+            :compose_overlay,
+            "a list of maps with a :mask image"
+          )
 
-      segments
-      |> Enum.with_index()
-      |> Enum.reduce(image, fn {segment, index}, acc ->
-        mask = Map.fetch!(segment, :mask)
-        [r, g, b] = Enum.at(overlay_colors, rem(index, length(overlay_colors)))
+        not (is_number(alpha) and alpha >= 0 and alpha <= 1) ->
+          ImageVision.Errors.invalid_argument(
+            alpha,
+            :compose_overlay,
+            "a number in [0.0, 1.0] for :alpha"
+          )
 
-        case build_color_overlay(mask, r, g, b, opacity, acc) do
-          {:ok, composite} -> composite
-          {:error, _} -> acc
-        end
-      end)
+        true ->
+          overlay_segments(image, segments, round(alpha * 255))
+      end
     end
 
-    # --- Private: model loading -----------------------------------------
+    def compose_overlay(%Vimage{}, segments, _options) do
+      ImageVision.Errors.invalid_argument(
+        segments,
+        :compose_overlay,
+        "a list of maps with a :mask image"
+      )
+    end
 
-    defp load_model(repo, filename) do
-      ImageVision.ModelRegistry.fetch({__MODULE__, repo, filename}, fn ->
-        repo
-        |> ImageVision.ModelCache.fetch!(filename)
-        |> Ortex.load()
-      end)
+    def compose_overlay(image, _segments, _options) do
+      ImageVision.Errors.invalid_image(image, :compose_overlay)
+    end
+
+    @doc """
+    Overlays colour-coded segment masks on an image, like
+    `compose_overlay/3`, and returns the annotated image or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `segments` is the list returned by `segment_panoptic/2`, or any
+      list of maps with `:mask` and `:label` keys.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `compose_overlay/3`.
+
+    ### Returns
+
+    * The annotated `t:Vix.Vips.Image.t/0`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `compose_overlay/3` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/puppy.webp")
+        iex> segments = Image.Segmentation.segment_panoptic!(image)
+        iex> overlay = Image.Segmentation.compose_overlay!(image, segments)
+        iex> match?(%Vix.Vips.Image{}, overlay)
+        true
+
+    """
+    @spec compose_overlay!(Vimage.t(), [segment() | mask_result()], Keyword.t()) :: Vimage.t()
+    def compose_overlay!(image, segments, options \\ []) do
+      image
+      |> compose_overlay(segments, options)
+      |> ImageVision.Errors.unwrap!()
+    end
+
+    defp segment_with_mask?(%{mask: %Vimage{}}) do
+      true
+    end
+
+    defp segment_with_mask?(_other) do
+      false
+    end
+
+    defp overlay_segments(image, segments, opacity) do
+      segments
+      |> Enum.with_index()
+      |> Enum.reduce_while({:ok, image}, &overlay_step(&1, &2, opacity))
+    end
+
+    defp overlay_step({%{mask: mask}, index}, {:ok, base}, opacity) do
+      color = Enum.at(@overlay_colors, rem(index, length(@overlay_colors)))
+
+      case build_color_overlay(mask, color, opacity, base) do
+        {:ok, composite} -> {:cont, {:ok, composite}}
+        {:error, _reason} = error -> {:halt, error}
+      end
     end
 
     # --- Private: SAM 2 pre/encode/decode -------------------------------
@@ -549,28 +749,32 @@ if ImageVision.ortex_configured?() do
     # Resize so longest edge = @sam_input_size, embed in square canvas
     # at top-left. Returns {tensor [1,3,1024,1024], resized_w, resized_h}.
     defp sam_preprocess(%Vimage{} = image) do
-      flat = image |> Image.flatten!() |> Image.to_colorspace!(:srgb)
-      resized = Image.thumbnail!(flat, @sam_input_size)
-      resized_w = Image.width(resized)
-      resized_h = Image.height(resized)
-      padded = Image.embed!(resized, @sam_input_size, @sam_input_size, x: 0, y: 0)
+      with {:ok, flat} <- Image.flatten(image),
+           {:ok, srgb} <- Image.to_colorspace(flat, :srgb),
+           {:ok, resized} <- Image.thumbnail(srgb, @sam_input_size),
+           {:ok, padded} <- Image.embed(resized, @sam_input_size, @sam_input_size, x: 0, y: 0),
+           {:ok, tensor} <- Image.to_nx(padded, backend: Nx.BinaryBackend) do
+        {:ok, {normalize(tensor), Image.width(resized), Image.height(resized)}}
+      end
+    end
 
-      tensor =
-        padded
-        |> Image.to_nx!(backend: Nx.BinaryBackend)
-        |> Nx.as_type(:f32)
-        |> Nx.divide(255.0)
-        |> NxImage.normalize(Nx.tensor(@imagenet_mean), Nx.tensor(@imagenet_std))
-        |> Nx.transpose(axes: [2, 0, 1])
-        |> Nx.new_axis(0)
-
-      {tensor, resized_w, resized_h}
+    # Scales to [0, 1], applies ImageNet normalisation, transposes HWC to
+    # CHW and adds the batch axis.
+    defp normalize(tensor) do
+      tensor
+      |> Nx.as_type(:f32)
+      |> Nx.divide(255.0)
+      |> NxImage.normalize(Nx.tensor(@imagenet_mean), Nx.tensor(@imagenet_std))
+      |> Nx.transpose(axes: [2, 0, 1])
+      |> Nx.new_axis(0)
     end
 
     defp sam_encode(encoder, tensor) do
       # Model outputs in order: high_res_feats_0, high_res_feats_1, image_embed
-      {high_res_feats_0, high_res_feats_1, image_embed} = Ortex.run(encoder, tensor)
-      {image_embed, high_res_feats_0, high_res_feats_1}
+      with {:ok, {high_res_feats_0, high_res_feats_1, image_embed}} <-
+             ImageVision.Onnx.run(encoder, tensor) do
+        {:ok, {image_embed, high_res_feats_0, high_res_feats_1}}
+      end
     end
 
     # Converts a user prompt into SAM point_coords + point_labels tensors.
@@ -581,13 +785,15 @@ if ImageVision.ortex_configured?() do
       encode_sam_prompt({:point, cx, cy}, orig_w, orig_h, input_scale)
     end
 
-    defp encode_sam_prompt({:point, x, y}, _orig_w, _orig_h, scale) do
+    defp encode_sam_prompt({:point, x, y}, _orig_w, _orig_h, scale)
+         when is_number(x) and is_number(y) do
       coords = Nx.tensor([[[x / scale, y / scale]]], type: :f32)
       labels = Nx.tensor([[1]], type: :f32)
-      {coords, labels}
+      {:ok, {coords, labels}}
     end
 
-    defp encode_sam_prompt({:box, x, y, w, h}, _orig_w, _orig_h, scale) do
+    defp encode_sam_prompt({:box, x, y, w, h}, _orig_w, _orig_h, scale)
+         when is_number(x) and is_number(y) and is_number(w) and is_number(h) do
       # Box uses two corner points with labels 2 (top-left) and 3 (bottom-right)
       coords =
         Nx.tensor(
@@ -596,43 +802,97 @@ if ImageVision.ortex_configured?() do
         )
 
       labels = Nx.tensor([[2, 3]], type: :f32)
-      {coords, labels}
+      {:ok, {coords, labels}}
     end
 
-    defp encode_sam_prompt(points, _orig_w, _orig_h, scale) when is_list(points) do
-      coords_list = Enum.map(points, fn {:point, x, y} -> [x / scale, y / scale] end)
-      labels_list = List.duplicate(1, length(points))
-      coords = Nx.tensor([coords_list], type: :f32)
-      labels = Nx.tensor([labels_list], type: :f32)
-      {coords, labels}
+    defp encode_sam_prompt([_ | _] = points, _orig_w, _orig_h, scale) do
+      if Enum.all?(points, &point?/1) do
+        coords_list = Enum.map(points, fn {:point, x, y} -> [x / scale, y / scale] end)
+        labels_list = List.duplicate(1, length(points))
+        coords = Nx.tensor([coords_list], type: :f32)
+        labels = Nx.tensor([labels_list], type: :f32)
+        {:ok, {coords, labels}}
+      else
+        invalid_prompt(points)
+      end
     end
 
-    defp sam_decode(
-           decoder,
-           image_embed,
-           high_res_feats_0,
-           high_res_feats_1,
-           point_coords,
-           point_labels
-         ) do
+    defp encode_sam_prompt(prompt, _orig_w, _orig_h, _scale) do
+      invalid_prompt(prompt)
+    end
+
+    defp point?({:point, x, y}) when is_number(x) and is_number(y) do
+      true
+    end
+
+    defp point?(_other) do
+      false
+    end
+
+    defp invalid_prompt(prompt) do
+      ImageVision.Errors.invalid_argument(
+        prompt,
+        :segment,
+        ":auto, {:point, x, y}, {:box, x, y, w, h} or a list of points for :prompt"
+      )
+    end
+
+    defp sam_decode(decoder, embeddings, point_coords, point_labels) do
+      {image_embed, high_res_feats_0, high_res_feats_1} = embeddings
       mask_input = Nx.broadcast(Nx.tensor(0, type: :f32), {1, 1, 256, 256})
       has_mask = Nx.tensor([0], type: :f32)
 
-      {masks, iou_predictions} =
-        Ortex.run(decoder, {
-          image_embed,
-          high_res_feats_0,
-          high_res_feats_1,
-          point_coords,
-          point_labels,
-          mask_input,
-          has_mask
-        })
-
-      {
-        Nx.backend_transfer(masks, Nx.BinaryBackend),
-        Nx.backend_transfer(iou_predictions, Nx.BinaryBackend)
+      inputs = {
+        image_embed,
+        high_res_feats_0,
+        high_res_feats_1,
+        point_coords,
+        point_labels,
+        mask_input,
+        has_mask
       }
+
+      with {:ok, {masks, iou_predictions}} <- ImageVision.Onnx.run(decoder, inputs) do
+        {:ok,
+         {
+           Nx.backend_transfer(masks, Nx.BinaryBackend),
+           Nx.backend_transfer(iou_predictions, Nx.BinaryBackend)
+         }}
+      end
+    end
+
+    # masks_raw is [1, 3, 256, 256]: three candidate masks, each upscaled
+    # to the original image size.
+    defp sam_results(masks_raw, iou_preds, geometry, options) do
+      if Keyword.get(options, :multimask, false) do
+        min_score = Keyword.get(options, :min_score, 0.0)
+        multimask_results(masks_raw, iou_preds, geometry, min_score)
+      else
+        best_index =
+          iou_preds[0]
+          |> Nx.argmax()
+          |> Nx.to_number()
+
+        mask_result(masks_raw, iou_preds, best_index, geometry)
+      end
+    end
+
+    defp multimask_results(masks_raw, iou_preds, geometry, min_score) do
+      indices = Enum.filter(0..2, &(Nx.to_number(iou_preds[0][&1]) >= min_score))
+
+      with {:ok, results} <-
+             ImageVision.Errors.map_ok(indices, &mask_result(masks_raw, iou_preds, &1, geometry)) do
+        {:ok, Enum.sort_by(results, & &1.score, :desc)}
+      end
+    end
+
+    defp mask_result(masks_raw, iou_preds, index, {orig_w, orig_h, resized_w, resized_h}) do
+      score = Nx.to_number(iou_preds[0][index])
+
+      with {:ok, mask} <-
+             sam_mask_to_image(masks_raw[0][index], orig_w, orig_h, resized_w, resized_h) do
+        {:ok, %{score: score, mask: mask}}
+      end
     end
 
     # Converts a SAM output mask tensor {256, 256} (logits) to a
@@ -653,40 +913,30 @@ if ImageVision.ortex_configured?() do
         |> Nx.new_axis(2)
         |> Nx.rename([:height, :width, :bands])
 
-      binary
-      |> Image.from_nx!()
-      |> Image.resize!(orig_w / valid_w, vertical_scale: orig_h / valid_h)
+      with {:ok, mask} <- Image.from_nx(binary) do
+        Image.resize(mask, orig_w / valid_w, vertical_scale: orig_h / valid_h)
+      end
     end
 
     # --- Private: DETR-panoptic pre/post --------------------------------
 
     # Resize so short side = @detr_short_side, preserving aspect ratio.
-    # Returns {batch_tensor, input_h, input_w}.
+    # Returns {:ok, {batch_tensor, pixel_mask}}.
     defp detr_preprocess(%Vimage{} = image) do
-      flat = image |> Image.flatten!() |> Image.to_colorspace!(:srgb)
-
-      orig_w = Image.width(flat)
-      orig_h = Image.height(flat)
+      orig_w = Image.width(image)
+      orig_h = Image.height(image)
 
       scale = @detr_short_side / min(orig_w, orig_h)
       target_w = round(orig_w * scale)
       target_h = round(orig_h * scale)
 
-      resized = Image.thumbnail!(flat, target_w, height: target_h)
-      input_w = Image.width(resized)
-      input_h = Image.height(resized)
-
-      tensor =
-        resized
-        |> Image.to_nx!(backend: Nx.BinaryBackend)
-        |> Nx.as_type(:f32)
-        |> Nx.divide(255.0)
-        |> NxImage.normalize(Nx.tensor(@imagenet_mean), Nx.tensor(@imagenet_std))
-        |> Nx.transpose(axes: [2, 0, 1])
-        |> Nx.new_axis(0)
-
-      pixel_mask = Nx.broadcast(Nx.tensor(1, type: :s64), {1, 64, 64})
-      {{tensor, pixel_mask}, input_h, input_w}
+      with {:ok, flat} <- Image.flatten(image),
+           {:ok, srgb} <- Image.to_colorspace(flat, :srgb),
+           {:ok, resized} <- Image.thumbnail(srgb, target_w, height: target_h),
+           {:ok, tensor} <- Image.to_nx(resized, backend: Nx.BinaryBackend) do
+        pixel_mask = Nx.broadcast(Nx.tensor(1, type: :s64), {1, 64, 64})
+        {:ok, {normalize(tensor), pixel_mask}}
+      end
     end
 
     # Resolves a class index to a human-readable label, preferring the
@@ -708,10 +958,43 @@ if ImageVision.ortex_configured?() do
     end
 
     defp read_detr_labels(repo) do
-      path = ImageVision.ModelCache.fetch!(repo, @detr_config_file)
-      {:ok, raw} = File.read(path)
-      config = :json.decode(raw)
-      Map.get(config, "id2label", %{})
+      with {:ok, path} <- ImageVision.ModelCache.fetch(repo, @detr_config_file),
+           {:ok, raw} <- read_config(path) do
+        decode_labels(raw, path)
+      end
+    end
+
+    defp read_config(path) do
+      case File.read(path) do
+        {:ok, raw} ->
+          {:ok, raw}
+
+        {:error, reason} ->
+          labels_error(path, "cannot read #{path}: #{:file.format_error(reason)}")
+      end
+    end
+
+    # A config without an id2label map falls back to the canonical COCO
+    # panoptic labels in `lookup_panoptic_label/2`. `:json.decode/1`
+    # raises on malformed input and has no form that returns an error,
+    # so the rescue is the boundary for a corrupt download.
+    defp decode_labels(raw, path) do
+      case :json.decode(raw) do
+        %{"id2label" => %{} = id2label} -> {:ok, id2label}
+        _other -> {:ok, %{}}
+      end
+    rescue
+      ErlangError -> labels_error(path, "#{path} is not valid JSON")
+    end
+
+    defp labels_error(path, message) do
+      {:error,
+       Image.Error.exception(
+         reason: :model_load_failed,
+         operation: :load_labels,
+         path: path,
+         message: "Cannot load the DETR label map: " <> message
+       )}
     end
 
     # Converts raw DETR-panoptic outputs into a list of segments.
@@ -740,47 +1023,64 @@ if ImageVision.ortex_configured?() do
       # pred_masks: [1, queries, H/4, W/4]
       {1, _num_queries, mask_h, mask_w} = Nx.shape(pred_masks)
 
-      Enum.zip(class_list, score_list)
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {{class_idx, score}, query_idx} ->
-        if class_idx != @detr_no_object_class and score >= min_score do
-          label = lookup_panoptic_label(id2label, class_idx)
-          mask_tensor = pred_masks[0][query_idx]
+      candidates =
+        class_list
+        |> Enum.zip(score_list)
+        |> Enum.with_index()
+        |> Enum.filter(fn {{class_idx, score}, _query_idx} ->
+          class_idx != @detr_no_object_class and score >= min_score
+        end)
 
-          mask =
-            mask_tensor
-            |> Nx.sigmoid()
-            |> Nx.greater(0.5)
-            |> Nx.multiply(255)
-            |> Nx.as_type(:u8)
-            |> Nx.new_axis(2)
-            |> Nx.rename([:height, :width, :bands])
-            |> Image.from_nx!()
-            |> Image.resize!(orig_w / mask_w, vertical_scale: orig_h / mask_h)
+      scale = {orig_w / mask_w, orig_h / mask_h}
 
-          [%{label: label, score: score, mask: mask}]
-        else
-          []
-        end
-      end)
-      |> Enum.sort_by(& &1.score, :desc)
+      with {:ok, segments} <-
+             ImageVision.Errors.map_ok(
+               candidates,
+               &panoptic_segment(&1, pred_masks, id2label, scale)
+             ) do
+        {:ok, Enum.sort_by(segments, & &1.score, :desc)}
+      end
+    end
+
+    defp panoptic_segment({{class_idx, score}, query_idx}, pred_masks, id2label, scale) do
+      {scale_x, scale_y} = scale
+
+      binary =
+        pred_masks[0][query_idx]
+        |> Nx.sigmoid()
+        |> Nx.greater(0.5)
+        |> Nx.multiply(255)
+        |> Nx.as_type(:u8)
+        |> Nx.new_axis(2)
+        |> Nx.rename([:height, :width, :bands])
+
+      with {:ok, mask} <- Image.from_nx(binary),
+           {:ok, mask} <- Image.resize(mask, scale_x, vertical_scale: scale_y) do
+        label = lookup_panoptic_label(id2label, class_idx)
+        {:ok, %{label: label, score: score, mask: mask}}
+      end
     end
 
     # --- Private: overlay helper ----------------------------------------
 
     # Builds a coloured translucent overlay for one mask and composites
     # it onto the base image.
-    defp build_color_overlay(%Vimage{} = mask, r, g, b, opacity, %Vimage{} = base) do
+    defp build_color_overlay(%Vimage{} = mask, [r, g, b], opacity, %Vimage{} = base) do
       w = Image.width(base)
       h = Image.height(base)
 
       # Scale mask values by the desired opacity fraction (linear: out = in * a + b).
-      with {:ok, scaled_alpha} <-
-             Operation.linear(mask, [opacity / 255.0], [0.0]),
+      with {:ok, scaled_alpha} <- scale_alpha(mask, opacity),
            {:ok, color_layer} <- Image.new(w, h, color: [r, g, b]),
            {:ok, overlay} <- Image.add_alpha(color_layer, scaled_alpha) do
         Image.compose(base, overlay)
       end
+    end
+
+    defp scale_alpha(mask, opacity) do
+      mask
+      |> Operation.linear([opacity / 255.0], [0.0])
+      |> ImageVision.Errors.wrap_vips(:linear)
     end
   end
 end

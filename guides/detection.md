@@ -2,19 +2,24 @@
 
 `Image.Detection` answers "where are the objects in this image and what are they?". It returns a list of bounding boxes with class labels and confidence scores.
 
+Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`, and has a bang variant (`detect!/2`, `draw_bbox_with_labels!/3`) that returns the value or raises the error.
+
 ## Basic detection
 
 ```elixir
-iex> street = Image.open!("street.jpg")
-iex> detections = Image.Detection.detect(street)
+iex> meetup = Image.open!("test/support/images/elixir_warsaw_meetup.png")
+iex> {:ok, detections} = Image.Detection.detect(meetup)
 iex> hd(detections)
-%{label: "person", score: 0.97, box: {120, 45, 60, 180}}
+%{label: "laptop", score: 0.9610008001327515, box: {170, 323, 831, 612}}
 ```
 
 Each detection is a map with:
-- `:label` — one of 80 COCO class names (`person`, `bicycle`, `car`, `dog`, …)
-- `:score` — confidence score in `[0.0, 1.0]`
-- `:box` — `{x, y, width, height}` in pixel coordinates of the original image
+
+* `:label` — one of 80 COCO class names (`person`, `bicycle`, `car`, `dog`, …).
+
+* `:score` — confidence score in `[0.0, 1.0]`.
+
+* `:box` — `{x, y, width, height}` in pixel coordinates of the original image.
 
 Results are sorted by descending confidence.
 
@@ -23,27 +28,28 @@ Results are sorted by descending confidence.
 The default minimum score is `0.5`. Raise it to get only high-confidence detections:
 
 ```elixir
-iex> Image.Detection.detect(street, min_score: 0.8)
-[%{label: "person", score: 0.94, box: {120, 45, 60, 180}}, ...]
+iex> {:ok, detections} = Image.Detection.detect(meetup, min_score: 0.8)
+iex> length(detections)
+5
 ```
 
 ## Drawing bounding boxes
 
-`draw_bbox_with_labels/2` annotates the image:
+`draw_bbox_with_labels/3` annotates the image:
 
 ```elixir
-iex> detections = Image.Detection.detect(street)
-iex> annotated = Image.Detection.draw_bbox_with_labels(detections, street)
-iex> Image.save!(annotated, "annotated.jpg")
+iex> {:ok, detections} = Image.Detection.detect(meetup)
+iex> {:ok, annotated} = Image.Detection.draw_bbox_with_labels(detections, meetup)
+iex> Image.write!(annotated, "annotated.jpg")
 ```
 
-It accepts the same image that `detect/2` was called on. Pipeline:
+It accepts the same image that `detect/2` was called on. Pipeline, with the bang variants:
 
 ```elixir
-iex> street
-...> |> Image.Detection.detect()
-...> |> Image.Detection.draw_bbox_with_labels(street)
-...> |> Image.save!("annotated.jpg")
+iex> meetup
+...> |> Image.Detection.detect!()
+...> |> Image.Detection.draw_bbox_with_labels!(meetup)
+...> |> Image.write!("annotated.jpg")
 ```
 
 ## Available classes
@@ -61,16 +67,18 @@ iex> Image.Detection.classes()
 
 ```elixir
 # Smaller R18 backbone (~80 MB) — faster, slightly less accurate
-iex> Image.Detection.detect(image, repo: "onnx-community/rtdetr_r18vd")
+iex> {:ok, detections} = Image.Detection.detect(image, repo: "onnx-community/rtdetr_r18vd")
 
 # Quantized variant of the default (~45 MB INT8) — much smaller download, some accuracy cost
-iex> Image.Detection.detect(image, filename: "onnx/model_quantized.onnx")
+iex> {:ok, detections} = Image.Detection.detect(image, filename: "onnx/model_quantized.onnx")
 ```
 
 For one-off use, pass options per call. To make a non-default model the project default, you can wrap the call:
 
 ```elixir
-defp detect(image), do: Image.Detection.detect(image, repo: "onnx-community/rtdetr_r18vd")
+defp detect(image) do
+  Image.Detection.detect(image, repo: "onnx-community/rtdetr_r18vd")
+end
 ```
 
 To pre-download a model into the cache:

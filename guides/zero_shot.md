@@ -4,28 +4,33 @@
 
 This is enormously useful when your label space:
 
-- Doesn't exist in standard datasets (custom product categories, brand-specific taxonomies, ad-hoc tagging)
-- Changes over time (new categories appear without retraining)
-- Is unknown until query time (interactive search, user-driven filtering)
+* Doesn't exist in standard datasets (custom product categories, brand-specific taxonomies, ad-hoc tagging).
+
+* Changes over time (new categories appear without retraining).
+
+* Is unknown until query time (interactive search, user-driven filtering).
 
 Powered by [CLIP](https://openai.com/research/clip), a contrastive vision-language model that learned a shared embedding space for images and text from 400 million image-caption pairs.
+
+Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`, and has a bang variant (`classify!/3`, `label!/3`, `similarity!/3`) that returns the value or raises the error.
 
 ## Classifying
 
 ```elixir
-iex> photo = Image.open!("portrait.jpg")
+iex> photo = Image.open!("test/support/images/lamborghini-forsennato-concept.jpg")
 iex> Image.ZeroShot.classify(photo, [
-...>   "a person on a horse",
-...>   "a person walking a dog",
-...>   "a parked car",
-...>   "an empty street"
+...>   "a sports car",
+...>   "a parked truck",
+...>   "an empty street",
+...>   "a person walking a dog"
 ...> ])
-[
-  %{label: "a person on a horse", score: 0.94},
-  %{label: "a person walking a dog", score: 0.04},
-  %{label: "an empty street", score: 0.01},
-  %{label: "a parked car", score: 0.01}
-]
+{:ok,
+ [
+   %{label: "a sports car", score: 0.9996532201766968},
+   %{label: "a parked truck", score: 3.273057227488607e-4},
+   %{label: "an empty street", score: 1.3658302123076282e-5},
+   %{label: "a person walking a dog", score: 5.725650225940626e-6}
+ ]}
 ```
 
 Scores sum to `1.0` (softmax over the candidate set). Results are sorted by descending score.
@@ -35,8 +40,9 @@ Scores sum to `1.0` (softmax over the candidate set). Results are sorted by desc
 When you only want the winner:
 
 ```elixir
-iex> Image.ZeroShot.label(photo, ["dog", "cat", "horse"])
-"horse"
+iex> cat = Image.open!("test/support/images/cat.png")
+iex> Image.ZeroShot.label(cat, ["dog", "cat", "horse"])
+{:ok, "cat"}
 ```
 
 ## Image-to-image similarity
@@ -44,14 +50,13 @@ iex> Image.ZeroShot.label(photo, ["dog", "cat", "horse"])
 CLIP's image embeddings live in the same space as its text embeddings, so two images can also be compared directly:
 
 ```elixir
-iex> a = Image.open!("dog1.jpg")
-iex> b = Image.open!("dog2.jpg")
-iex> c = Image.open!("car.jpg")
-iex>
-iex> Image.ZeroShot.similarity(a, b)
-0.82
-iex> Image.ZeroShot.similarity(a, c)
-0.41
+iex> puppy = Image.open!("test/support/images/puppy.webp")
+iex> cat = Image.open!("test/support/images/cat.png")
+iex> car = Image.open!("test/support/images/lamborghini-forsennato-concept.jpg")
+iex> Image.ZeroShot.similarity(puppy, cat)
+{:ok, 0.7397617697715759}
+iex> Image.ZeroShot.similarity(puppy, car)
+{:ok, 0.5136222839355469}
 ```
 
 Useful for "find similar images" without standing up a vector database. For larger collections, compute embeddings once and cache them.
@@ -64,17 +69,23 @@ You can override:
 
 ```elixir
 # Photography-domain template
-iex> Image.ZeroShot.classify(image, ["sunset", "rain", "snow"],
-...>   template: "a high-quality photograph of {label}")
+iex> {:ok, scores} =
+...>   Image.ZeroShot.classify(image, ["sunset", "rain", "snow"],
+...>     template: "a high-quality photograph of {label}"
+...>   )
 
 # Document-domain template
-iex> Image.ZeroShot.classify(scan, ["invoice", "receipt", "letter"],
-...>   template: "a scanned {label}")
+iex> {:ok, scores} =
+...>   Image.ZeroShot.classify(scan, ["invoice", "receipt", "letter"],
+...>     template: "a scanned {label}"
+...>   )
 
 # Disable templating if your labels are already full sentences
-iex> Image.ZeroShot.classify(image,
-...>   ["a black cat sitting on a chair", "an empty room with a chair"],
-...>   template: nil)
+iex> {:ok, scores} =
+...>   Image.ZeroShot.classify(image,
+...>     ["a black cat sitting on a chair", "an empty room with a chair"],
+...>     template: nil
+...>   )
 ```
 
 A general rule: if your labels are nouns, leave the default template. If they're already descriptive sentences, use `template: nil`. If they're domain-specific (medical imagery, document scans, product photography), a domain-tailored template can help.
@@ -84,7 +95,7 @@ A general rule: if your labels are nouns, leave the default template. If they're
 The default is `openai/clip-vit-base-patch32` — MIT licensed, ~600 MB, broad training coverage, well-validated. For higher quality at larger size:
 
 ```elixir
-iex> Image.ZeroShot.classify(image, labels, repo: "openai/clip-vit-large-patch14")
+iex> {:ok, scores} = Image.ZeroShot.classify(image, labels, repo: "openai/clip-vit-large-patch14")
 ```
 
 (About ~1.7 GB — roughly 3× the default.)

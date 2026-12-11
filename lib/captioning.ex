@@ -16,9 +16,14 @@ if ImageVision.bumblebee_configured?() do
         #
         #     children = [Image.Captioning.captioner()]
 
-        iex> _puppy = Image.open!("./test/support/images/puppy.webp")
-        iex> # Image.Captioning.caption(puppy)
-        iex> # => "a brown and white puppy sitting on a white surface"
+        iex> puppy = Image.open!("./test/support/images/puppy.webp")
+        iex> Image.Captioning.caption(puppy)
+        {:ok, "a small dog is sitting in the tall grass"}
+
+    `caption/2` returns `{:ok, caption}` or `{:error, %Image.Error{}}`,
+    and `caption!/2` returns the caption or raises the error. The error
+    reason is `:serving_not_started` when the captioner serving is not
+    running.
 
     ## Default model
 
@@ -141,7 +146,8 @@ if ImageVision.bumblebee_configured?() do
 
     * A child spec tuple suitable for `Supervisor.start_link/2`, or
 
-    * `{:error, reason}` if the model could not be loaded.
+    * `{:error, %Image.Error{reason: :model_load_failed}}` if the
+      model could not be loaded.
 
     """
     @spec captioner(configuration :: Keyword.t()) ::
@@ -150,24 +156,17 @@ if ImageVision.bumblebee_configured?() do
       configuration = Keyword.merge(@default_captioner, configuration)
 
       with {:ok, model_info} <-
-             Bumblebee.load_model(
-               configuration[:model],
-               configuration[:model_options]
-             ),
+             load(&Bumblebee.load_model/2, configuration, :model, :model_options),
            {:ok, featurizer} <-
-             Bumblebee.load_featurizer(
-               configuration[:featurizer],
-               configuration[:featurizer_options]
-             ),
+             load(&Bumblebee.load_featurizer/2, configuration, :featurizer, :featurizer_options),
            {:ok, tokenizer} <-
-             Bumblebee.load_tokenizer(
-               configuration[:tokenizer],
-               configuration[:tokenizer_options]
-             ),
+             load(&Bumblebee.load_tokenizer/2, configuration, :tokenizer, :tokenizer_options),
            {:ok, generation_config} <-
-             Bumblebee.load_generation_config(
-               configuration[:generation_config],
-               configuration[:generation_config_options]
+             load(
+               &Bumblebee.load_generation_config/2,
+               configuration,
+               :generation_config,
+               :generation_config_options
              ) do
         serving =
           Bumblebee.Vision.image_to_text(
@@ -181,6 +180,14 @@ if ImageVision.bumblebee_configured?() do
 
         {Nx.Serving, serving: serving, name: configuration[:name], batch_timeout: 100}
       end
+    end
+
+    defp load(loader, configuration, key, options_key) do
+      repository = configuration[key]
+
+      repository
+      |> loader.(configuration[options_key])
+      |> ImageVision.Errors.wrap_model_load(repository)
     end
 
     defp defn_options do
@@ -210,30 +217,78 @@ if ImageVision.bumblebee_configured?() do
 
     ### Returns
 
-    * The caption as a `t:String.t/0`, or
+    * `{:ok, caption}` with the caption as a `t:String.t/0`, or
 
-    * `{:error, reason}` if the input could not be processed.
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `image` is not an image, and `:serving_not_started` when the
+      `:server` process is not running.
 
-    ### Examples
+    ### Example
 
-        iex> _puppy = Image.open!("./test/support/images/puppy.webp")
-        iex> # Image.Captioning.caption(puppy)
-        iex> # => "a small dog sitting on a wooden surface"
+        iex> puppy = Image.open!("./test/support/images/puppy.webp")
+        iex> Image.Captioning.caption(puppy)
+        {:ok, "a small dog is sitting in the tall grass"}
 
     """
     @dialyzer {:nowarn_function, {:caption, 1}}
     @dialyzer {:nowarn_function, {:caption, 2}}
 
     @spec caption(image :: Vimage.t(), options :: Keyword.t()) ::
-            String.t() | {:error, Image.error()}
-    def caption(%Vimage{} = image, options \\ []) do
+            {:ok, String.t()} | {:error, Image.error()}
+    def caption(image, options \\ [])
+
+    def caption(%Vimage{} = image, options) do
       backend = Keyword.get(options, :backend, Nx.default_backend())
       server = Keyword.get(options, :server, @default_captioner_name)
 
-      with {:ok, tensor} <- to_caption_tensor(image, backend),
-           %{results: [%{text: text} | _rest]} <- Nx.Serving.batched_run(server, tensor) do
-        text
+      with {:ok, server} <- ImageVision.Errors.running_serving(server, :caption),
+           {:ok, tensor} <- to_caption_tensor(image, backend) do
+        %{results: [%{text: text} | _rest]} = Nx.Serving.batched_run(server, tensor)
+        {:ok, text}
       end
+    end
+
+    def caption(image, _options) do
+      ImageVision.Errors.invalid_image(image, :caption)
+    end
+
+    @doc """
+    Generates a natural-language caption for an image, like
+    `caption/2`, and returns it or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `caption/2`.
+
+    ### Returns
+
+    * The caption as a `t:String.t/0`.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `caption/2` returns.
+
+    ### Example
+
+        iex> puppy = Image.open!("./test/support/images/puppy.webp")
+        iex> Image.Captioning.caption!(puppy)
+        "a small dog is sitting in the tall grass"
+
+    """
+    @dialyzer {:nowarn_function, {:caption!, 1}}
+    @dialyzer {:nowarn_function, {:caption!, 2}}
+
+    @spec caption!(image :: Vimage.t(), options :: Keyword.t()) :: String.t()
+    def caption!(image, options \\ []) do
+      image
+      |> caption(options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     defp to_caption_tensor(%Vimage{} = image, backend) do

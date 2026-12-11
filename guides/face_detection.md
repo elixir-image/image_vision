@@ -2,23 +2,28 @@
 
 `Image.FaceDetection` answers "where are the faces in this image?". It returns a list of bounding boxes, confidence scores, and five facial landmarks (right eye, left eye, nose tip, right mouth corner, left mouth corner) per detected face.
 
+Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`, and has a bang variant (`detect!/2`, `boxes!/2`, `crop_largest!/2`, `draw_boxes!/3`) that returns the value or raises the error.
+
 ## Basic detection
 
 ```elixir
-iex> image = Image.open!("group.jpg")
-iex> faces = Image.FaceDetection.detect(image)
+iex> image = Image.open!("test/support/images/jose.png")
+iex> {:ok, faces} = Image.FaceDetection.detect(image)
 iex> hd(faces)
 %{
-  box: {412, 88, 96, 124},
-  score: 0.94,
-  landmarks: [{438.2, 130.1}, {478.7, 129.6}, {458.0, 152.3}, {442.1, 178.5}, {475.0, 178.2}]
+  box: {88, 30, 67, 99},
+  score: 0.9446417906559043,
+  landmarks: [{104.0, 73.1}, {138.5, 70.4}, {122.2, 91.0}, {108.7, 104.4}, {141.4, 101.4}]
 }
 ```
 
 Each detection is a map with:
-- `:box` — `{x, y, width, height}` in pixel coordinates of the original image
-- `:score` — confidence score in `[0.0, 1.0]`
-- `:landmarks` — a list of five `{x, y}` tuples: right eye, left eye, nose tip, right mouth corner, left mouth corner — in that order
+
+* `:box` — `{x, y, width, height}` in pixel coordinates of the original image.
+
+* `:score` — confidence score in `[0.0, 1.0]`.
+
+* `:landmarks` — a list of five `{x, y}` tuples: right eye, left eye, nose tip, right mouth corner, left mouth corner — in that order.
 
 Results are sorted by descending confidence.
 
@@ -27,7 +32,9 @@ Results are sorted by descending confidence.
 The default minimum score is `0.6`. Raise it for stricter detections:
 
 ```elixir
-iex> Image.FaceDetection.detect(image, min_score: 0.8)
+iex> {:ok, faces} = Image.FaceDetection.detect(image, min_score: 0.8)
+iex> length(faces)
+1
 ```
 
 `:nms_iou` (default `0.3`) controls how aggressively overlapping boxes are collapsed by non-maximum suppression. Lower values keep fewer overlapping faces.
@@ -38,7 +45,7 @@ When landmarks aren't needed, `boxes/2` skips them:
 
 ```elixir
 iex> Image.FaceDetection.boxes(image)
-[{412, 88, 96, 124}, {612, 102, 84, 110}]
+{:ok, [{88, 30, 67, 99}]}
 ```
 
 ## Drawing detections
@@ -46,17 +53,17 @@ iex> Image.FaceDetection.boxes(image)
 `draw_boxes/3` overlays bounding boxes, the score as a percentage label, and the five landmark dots:
 
 ```elixir
-iex> faces = Image.FaceDetection.detect(image)
-iex> annotated = Image.FaceDetection.draw_boxes(faces, image)
+iex> {:ok, faces} = Image.FaceDetection.detect(image)
+iex> {:ok, annotated} = Image.FaceDetection.draw_boxes(faces, image)
 iex> Image.write!(annotated, "annotated.jpg")
 ```
 
-Pipeline form:
+Pipeline form, with the bang variants:
 
 ```elixir
 iex> image
-...> |> Image.FaceDetection.detect()
-...> |> Image.FaceDetection.draw_boxes(image)
+...> |> Image.FaceDetection.detect!()
+...> |> Image.FaceDetection.draw_boxes!(image)
 ...> |> Image.write!("annotated.jpg")
 ```
 
@@ -72,7 +79,7 @@ iex> {:ok, portrait} = Image.FaceDetection.crop_largest(image, padding: 0.2)
 
 The largest face is chosen by bounding-box area. `:padding` is a fraction of each face dimension — `0.0` is a tight crop, `0.5` adds 50% on each side, `1.0` doubles the box. The expanded crop is clipped to the image bounds.
 
-When no face meets the score threshold, `crop_largest/2` returns `{:error, :no_face_detected}`.
+When no face meets the score threshold, `crop_largest/2` returns `{:error, %Image.Error{reason: :no_face_detected}}`.
 
 ## Default model
 
@@ -89,10 +96,11 @@ config :image_vision, :cache_dir, "/path/to/cache"
 `detect/2` accepts `:repo` and `:model_file` to swap in a different YuNet ONNX export:
 
 ```elixir
-iex> Image.FaceDetection.detect(image,
-...>   repo: "opencv/face_detection_yunet",
-...>   model_file: "face_detection_yunet_2023mar.onnx"
-...> )
+iex> {:ok, faces} =
+...>   Image.FaceDetection.detect(image,
+...>     repo: "opencv/face_detection_yunet",
+...>     model_file: "face_detection_yunet_2023mar.onnx"
+...>   )
 ```
 
 ### Caveat: post-processor is YuNet 2023-March specific

@@ -26,6 +26,10 @@ if ImageVision.ortex_configured?() do
         iex> image = Image.open!("./test/support/images/puppy.webp")
         iex> {:ok, cutout} = Image.Background.remove(image)
 
+    Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`,
+    and has a bang variant (`remove!/2`, `mask!/2`) that returns the
+    value or raises the error.
+
     ## Default model
 
     [BiRefNet lite](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX)
@@ -83,9 +87,9 @@ if ImageVision.ortex_configured?() do
       with the foreground only and a soft alpha channel reflecting
       the model's confidence at the boundaries, or
 
-    * `{:error, reason}`.
+    * `{:error, %Image.Error{}}` with the reasons `mask/2` returns.
 
-    ### Examples
+    ### Example
 
         iex> image = Image.open!("./test/support/images/puppy.webp")
         iex> {:ok, cutout} = Image.Background.remove(image)
@@ -94,13 +98,50 @@ if ImageVision.ortex_configured?() do
 
     """
     @spec remove(Vimage.t(), Keyword.t()) :: {:ok, Vimage.t()} | {:error, Image.error()}
-    def remove(%Vimage{} = image, options \\ []) do
-      mask_image = mask(image, options)
-
-      with {:ok, flat} <- Image.flatten(image),
+    def remove(image, options \\ []) do
+      with {:ok, mask_image} <- mask(image, options),
+           {:ok, flat} <- Image.flatten(image),
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb) do
         Image.add_alpha(srgb, mask_image)
       end
+    end
+
+    @doc """
+    Removes the background from an image, like `remove/2`, and returns
+    the cutout or raises.
+
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `remove/2`.
+
+    ### Returns
+
+    * The cutout, a `t:Vix.Vips.Image.t/0` with an alpha channel.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `remove/2` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/puppy.webp")
+        iex> image
+        ...> |> Image.Background.remove!()
+        ...> |> Image.has_alpha?()
+        true
+
+    """
+    @spec remove!(Vimage.t(), Keyword.t()) :: Vimage.t()
+    def remove!(image, options \\ []) do
+      image
+      |> remove(options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     @doc """
@@ -126,80 +167,127 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * A single-band `t:Vix.Vips.Image.t/0` at the input image's
-      width and height. Pixel values are in `[0, 255]` where higher
-      values are more confidently foreground.
+    * `{:ok, mask}` where `mask` is a single-band
+      `t:Vix.Vips.Image.t/0` at the input image's width and height.
+      Pixel values are in `[0, 255]` where higher values are more
+      confidently foreground, or
 
-    ### Examples
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when `image` is not an image, `:download_failed` or
+      `:model_load_failed` when the model cannot be fetched or loaded,
+      and `:inference_failed` when the model fails to run.
+
+    ### Example
 
         iex> image = Image.open!("./test/support/images/puppy.webp")
-        iex> mask = Image.Background.mask(image)
+        iex> {:ok, mask} = Image.Background.mask(image)
         iex> {Image.width(mask), Image.height(mask)} == {Image.width(image), Image.height(image)}
         true
 
     """
-    @spec mask(Vimage.t(), Keyword.t()) :: Vimage.t()
-    def mask(%Vimage{} = image, options \\ []) do
+    @spec mask(Vimage.t(), Keyword.t()) :: {:ok, Vimage.t()} | {:error, Image.error()}
+    def mask(image, options \\ [])
+
+    def mask(%Vimage{} = image, options) do
       repo = Keyword.get(options, :repo, @default_repo)
       model_file = Keyword.get(options, :model_file, @default_model_file)
 
-      model = load_model(repo, model_file)
+      with {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, model_file),
+           {:ok, tensor} <- preprocess(image),
+           {:ok, {logits}} <- ImageVision.Onnx.run(model, tensor) do
+        logits
+        |> Nx.backend_transfer(Nx.BinaryBackend)
+        |> postprocess(Image.width(image), Image.height(image))
+      end
+    end
 
-      orig_w = Image.width(image)
-      orig_h = Image.height(image)
+    def mask(image, _options) do
+      ImageVision.Errors.invalid_image(image, :mask)
+    end
 
-      tensor = preprocess(image)
-      {logits} = Ortex.run(model, tensor)
+    @doc """
+    Computes a foreground mask for an image, like `mask/2`, and returns
+    the mask or raises.
 
-      logits
-      |> Nx.backend_transfer(Nx.BinaryBackend)
-      |> postprocess(orig_w, orig_h)
+    ### Arguments
+
+    * `image` is any `t:Vix.Vips.Image.t/0`.
+
+    * `options` is a keyword list of options.
+
+    ### Options
+
+    * The options of `mask/2`.
+
+    ### Returns
+
+    * A single-band `t:Vix.Vips.Image.t/0` at the input image's width
+      and height.
+
+    ### Raises
+
+    * `Image.Error` with the reasons `mask/2` returns.
+
+    ### Example
+
+        iex> image = Image.open!("./test/support/images/puppy.webp")
+        iex> image
+        ...> |> Image.Background.mask!()
+        ...> |> Image.bands()
+        1
+
+    """
+    @spec mask!(Vimage.t(), Keyword.t()) :: Vimage.t()
+    def mask!(image, options \\ []) do
+      image
+      |> mask(options)
+      |> ImageVision.Errors.unwrap!()
     end
 
     # --- Private --------------------------------------------------------
-
-    defp load_model(repo, model_file) do
-      ImageVision.ModelRegistry.fetch({__MODULE__, repo, model_file}, fn ->
-        repo
-        |> ImageVision.ModelCache.fetch!(model_file)
-        |> Ortex.load()
-      end)
-    end
 
     # Resize to @input_size × @input_size (ignoring aspect — BiRefNet is
     # trained this way), normalise with ImageNet stats, transpose to
     # NCHW, add batch dim. Returns an f32 tensor of shape [1, 3, 1024, 1024].
     defp preprocess(%Vimage{} = image) do
-      flat = image |> Image.flatten!() |> Image.to_colorspace!(:srgb)
+      with {:ok, flat} <- Image.flatten(image),
+           {:ok, srgb} <- Image.to_colorspace(flat, :srgb),
+           {:ok, resized} <- force_resize(srgb),
+           {:ok, tensor} <- Image.to_nx(resized, backend: Nx.BinaryBackend) do
+        tensor =
+          tensor
+          |> Nx.as_type(:f32)
+          |> Nx.divide(255.0)
+          |> NxImage.normalize(Nx.tensor(@imagenet_mean), Nx.tensor(@imagenet_std))
+          |> Nx.transpose(axes: [2, 0, 1])
+          |> Nx.new_axis(0)
 
-      {:ok, resized} =
-        Operation.thumbnail_image(flat, @input_size,
-          height: @input_size,
-          size: :VIPS_SIZE_FORCE
-        )
+        {:ok, tensor}
+      end
+    end
 
-      resized
-      |> Image.to_nx!(backend: Nx.BinaryBackend)
-      |> Nx.as_type(:f32)
-      |> Nx.divide(255.0)
-      |> NxImage.normalize(Nx.tensor(@imagenet_mean), Nx.tensor(@imagenet_std))
-      |> Nx.transpose(axes: [2, 0, 1])
-      |> Nx.new_axis(0)
+    defp force_resize(image) do
+      image
+      |> Operation.thumbnail_image(@input_size, height: @input_size, size: :VIPS_SIZE_FORCE)
+      |> ImageVision.Errors.wrap_vips(:thumbnail_image)
     end
 
     # Squeeze [1, 1, H, W] → [H, W], apply sigmoid, scale to [0, 255] u8,
     # turn into a Vimage with named axes (so vips reads the row stride
     # correctly), and resize back to the original image dimensions.
     defp postprocess(logits, orig_w, orig_h) do
-      logits
-      |> Nx.squeeze(axes: [0, 1])
-      |> Nx.sigmoid()
-      |> Nx.multiply(255)
-      |> Nx.as_type(:u8)
-      |> Nx.new_axis(2)
-      |> Nx.rename([:height, :width, :bands])
-      |> Image.from_nx!()
-      |> Image.resize!(orig_w / @input_size, vertical_scale: orig_h / @input_size)
+      tensor =
+        logits
+        |> Nx.squeeze(axes: [0, 1])
+        |> Nx.sigmoid()
+        |> Nx.multiply(255)
+        |> Nx.as_type(:u8)
+        |> Nx.new_axis(2)
+        |> Nx.rename([:height, :width, :bands])
+
+      with {:ok, mask} <- Image.from_nx(tensor) do
+        Image.resize(mask, orig_w / @input_size, vertical_scale: orig_h / @input_size)
+      end
     end
   end
 end

@@ -55,11 +55,52 @@ defmodule ImageVision.ModelCache do
 
   ### Returns
 
-  * The absolute local path to the file as a binary.
+  * `{:ok, path}` where `path` is the absolute local path to the file,
+    or
 
-  Raises if the download fails.
+  * `{:error, %Image.Error{reason: :cache_dir_unavailable}}` if the
+    cache directory cannot be created, or
 
-  ### Examples
+  * `{:error, %Image.Error{reason: :download_failed}}` if the download
+    fails. The error's `:value` is the URL.
+
+  ### Example
+
+      iex> {:ok, path} = ImageVision.ModelCache.fetch("facebook/sam2.1-hiera-tiny", "config.json")
+      iex> File.exists?(path)
+      true
+
+  """
+  @spec fetch(String.t(), String.t()) :: {:ok, Path.t()} | {:error, Image.Error.t()}
+  def fetch(repo, filename) when is_binary(repo) and is_binary(filename) do
+    target = path(repo, filename)
+
+    if File.exists?(target) do
+      {:ok, target}
+    else
+      download(repo, filename, target)
+    end
+  end
+
+  @doc """
+  Returns the local path for a HuggingFace model file, downloading it
+  on cache miss, or raises.
+
+  ### Arguments
+
+  * `repo` is the HuggingFace repository.
+
+  * `filename` is the path within the repository.
+
+  ### Returns
+
+  * The absolute local path to the file.
+
+  ### Raises
+
+  * `Image.Error` with the reasons `fetch/2` returns.
+
+  ### Example
 
       iex> path = ImageVision.ModelCache.fetch!("facebook/sam2.1-hiera-tiny", "config.json")
       iex> File.exists?(path)
@@ -68,13 +109,9 @@ defmodule ImageVision.ModelCache do
   """
   @spec fetch!(String.t(), String.t()) :: Path.t()
   def fetch!(repo, filename) when is_binary(repo) and is_binary(filename) do
-    target = path(repo, filename)
-
-    if File.exists?(target) do
-      target
-    else
-      download!(repo, filename, target)
-      target
+    case fetch(repo, filename) do
+      {:ok, path} -> path
+      {:error, error} -> raise error
     end
   end
 
@@ -115,12 +152,14 @@ defmodule ImageVision.ModelCache do
   """
   @spec cached?(String.t(), String.t()) :: boolean()
   def cached?(repo, filename) when is_binary(repo) and is_binary(filename) do
-    repo |> path(filename) |> File.exists?()
+    repo
+    |> path(filename)
+    |> File.exists?()
   end
 
   @doc """
-  Returns the absolute path to the cache root directory, creating it
-  if it does not yet exist.
+  Returns the absolute path to the cache root directory. The directory
+  is created by `fetch/2` when a file is first downloaded.
 
   ### Returns
 
@@ -129,53 +168,85 @@ defmodule ImageVision.ModelCache do
   """
   @spec cache_root() :: Path.t()
   def cache_root do
-    root =
-      case Application.get_env(:image_vision, :cache_dir) do
-        nil ->
-          :user_cache
-          |> :filename.basedir(~c"image_vision")
-          |> List.to_string()
+    case Application.get_env(:image_vision, :cache_dir) do
+      configured when is_binary(configured) ->
+        configured
 
-        configured when is_binary(configured) ->
-          configured
-      end
-
-    File.mkdir_p!(root)
-    root
+      _unset ->
+        :user_cache
+        |> :filename.basedir(~c"image_vision")
+        |> List.to_string()
+    end
   end
 
   # Streams a file from HuggingFace to a temporary path, then atomically
   # renames it to `target`. Two concurrent processes may both download
   # the same file on first call — the final rename remains correct.
 
-  defp download!(repo, filename, target) do
+  defp download(repo, filename, target) do
     url = "#{@hf_base_url}/#{repo}/resolve/main/#{filename}"
-    parent = Path.dirname(target)
-    File.mkdir_p!(parent)
-
     tmp = "#{target}.#{:erlang.unique_integer([:positive])}.tmp"
-    Logger.info("[image_vision] downloading #{repo}/#{filename}")
 
-    try do
-      response =
-        Req.get!(url,
-          into: File.stream!(tmp),
-          redirect: true,
-          receive_timeout: 600_000
-        )
-
-      if response.status not in 200..299 do
-        raise "HuggingFace download failed with status #{response.status} for #{url}"
-      end
-
-      File.rename!(tmp, target)
-    rescue
-      error ->
-        File.rm(tmp)
-        reraise error, __STACKTRACE__
+    with :ok <- make_directory(Path.dirname(target)),
+         :ok <- get(url, tmp),
+         :ok <- rename(tmp, target, url) do
+      Logger.info("[image_vision] cached #{repo}/#{filename} at #{target}")
+      {:ok, target}
     end
+  end
 
-    Logger.info("[image_vision] cached #{repo}/#{filename} at #{target}")
-    :ok
+  defp make_directory(directory) do
+    case File.mkdir_p(directory) do
+      :ok ->
+        :ok
+
+      {:error, posix} ->
+        {:error,
+         Image.Error.exception(
+           reason: :cache_dir_unavailable,
+           operation: :fetch,
+           path: directory,
+           message: "Cannot create the model cache directory #{directory}: #{posix}"
+         )}
+    end
+  end
+
+  defp get(url, tmp) do
+    Logger.info("[image_vision] downloading #{url}")
+    result = Req.get(url, into: File.stream!(tmp), redirect: true, receive_timeout: 600_000)
+
+    case result do
+      {:ok, %Req.Response{status: status}} when status in 200..299 ->
+        :ok
+
+      {:ok, %Req.Response{status: status}} ->
+        File.rm(tmp)
+        download_error(url, "status #{status}")
+
+      {:error, exception} ->
+        File.rm(tmp)
+        download_error(url, Exception.message(exception))
+    end
+  end
+
+  defp rename(tmp, target, url) do
+    case File.rename(tmp, target) do
+      :ok ->
+        :ok
+
+      {:error, posix} ->
+        File.rm(tmp)
+        download_error(url, "cannot move the download into place: #{posix}")
+    end
+  end
+
+  defp download_error(url, detail) do
+    {:error,
+     Image.Error.exception(
+       reason: :download_failed,
+       operation: :fetch,
+       value: url,
+       message: "HuggingFace download of #{url} failed: #{detail}"
+     )}
   end
 end
