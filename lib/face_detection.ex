@@ -39,6 +39,10 @@ if ImageVision.ortex_configured?() do
     reaches the model at full resolution. Each tile is one more model
     pass: a 4:3 photo takes three passes and a 3:1 banner six.
 
+    No image takes more than 25 passes, however long and thin it is.
+    Beyond about 12:1 the tiles are longer than they are tall, so the
+    smallest face that is found grows with the length of the image.
+
     ## Drawing detections
 
     Use `draw_boxes/3` to overlay rectangles + landmarks on the
@@ -80,6 +84,13 @@ if ImageVision.ortex_configured?() do
     # Closer to square, a tile gains too little resolution over the
     # whole image to be worth another pass.
     @tile_min_aspect 1.2
+
+    # Bounds on the work an image can ask for. No image is searched
+    # in more than @max_tiles tiles, however long and thin it is, and
+    # no tile is shorter than a quarter of the model's input: enlarging
+    # an image more than four times finds hardly any more faces.
+    @max_tiles 24
+    @min_tile_length 160
 
     @typedoc """
     A bounding box `{x, y, width, height}` in pixel coordinates of the
@@ -609,8 +620,8 @@ if ImageVision.ortex_configured?() do
 
     # Detection runs over a list of regions of the image: the whole
     # image, which finds the large faces, and for an image that is
-    # not close to square, square tiles as tall (or as wide) as the
-    # image, which find the small ones. Each region is letterboxed to
+    # not close to square, tiles as tall (or as wide) as the image,
+    # which find the small ones. Each region is letterboxed to
     # the model's input, so a tile reaches the model with its short
     # side at @input_size where the whole image reaches it with its
     # long side there.
@@ -620,20 +631,28 @@ if ImageVision.ortex_configured?() do
     # edge it shares with another tile; a face too large to fit in
     # any tile is found by the whole-image pass. The detections of
     # every region are merged by non-maximum suppression.
+    #
+    # A tile is square unless that would break a bound on the work:
+    # tiles are made longer to keep their number to @max_tiles and
+    # their length to at least @min_tile_length.
     defp regions(width, height) do
       whole = region(0, 0, width, height, width, height)
       [whole | tiles(width, height)]
     end
 
     defp tiles(width, height) when width > height * @tile_min_aspect do
-      for x <- tile_offsets(width, height) do
-        region(x, 0, height, height, width, height)
+      tile_width = tile_length(width, height)
+
+      for x <- tile_offsets(width, tile_width) do
+        region(x, 0, tile_width, height, width, height)
       end
     end
 
     defp tiles(width, height) when height > width * @tile_min_aspect do
-      for y <- tile_offsets(height, width) do
-        region(0, y, width, width, width, height)
+      tile_height = tile_length(height, width)
+
+      for y <- tile_offsets(height, tile_height) do
+        region(0, y, width, tile_height, width, height)
       end
     end
 
@@ -641,9 +660,22 @@ if ImageVision.ortex_configured?() do
       []
     end
 
-    defp tile_offsets(length, side) do
-      step = max(div(side, 2), 1)
-      last = length - side
+    defp tile_length(long_side, short_side) do
+      shortest_for_count = ceil(2 * long_side / (@max_tiles + 1))
+
+      short_side
+      |> max(@min_tile_length)
+      |> max(shortest_for_count)
+    end
+
+    # A tile as long as the image is the whole image again.
+    defp tile_offsets(long_side, tile_length) when tile_length >= long_side do
+      []
+    end
+
+    defp tile_offsets(long_side, tile_length) do
+      step = div(tile_length + 1, 2)
+      last = long_side - tile_length
 
       0
       |> Stream.iterate(&(&1 + step))

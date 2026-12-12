@@ -114,8 +114,10 @@ defmodule Image.FaceDetectionTest do
       for {canvas_width, canvas_height, face_x, face_y} <- [
             {1200, 400, 900, 80},
             {3000, 600, 2610, 180},
+            {6000, 600, 4310, 180},
             {400, 1200, 140, 480},
-            {600, 3000, 330, 1380}
+            {600, 3000, 330, 1380},
+            {600, 6000, 330, 4310}
           ] do
         canvas = place_face(context.face, canvas_width, canvas_height, face_x, face_y)
 
@@ -133,6 +135,15 @@ defmodule Image.FaceDetectionTest do
 
       assert [%{box: box}] = Image.FaceDetection.detect!(canvas)
       assert_near_box(box, context.face_box, 300, 5, scale)
+    end
+
+    # One square tile per pixel of length would be 20,000 model passes.
+    @tag timeout: 60_000
+    test "bounds the work for a long, thin image" do
+      for {width, height} <- [{20_000, 2}, {2, 20_000}, {1080, 20}, {600, 2}, {1, 1}] do
+        image = Image.new!(width, height, color: [200, 30, 30])
+        assert {:ok, []} = Image.FaceDetection.detect(image)
+      end
     end
   end
 
