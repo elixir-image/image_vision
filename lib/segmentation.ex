@@ -64,6 +64,13 @@ if ImageVision.ortex_configured?() do
     a mask. Call `Image.autorotate/1` on the image yourself before
     combining it with a mask in any other way.
 
+    ## Animations and documents
+
+    An animated GIF or a PDF opened with `pages: :all` holds every page.
+    The masks are of the first page, and `apply_mask/2` and
+    `compose_overlay/3` return an image made from the first page. Split
+    the image with `Image.extract_pages/1` to use every page.
+
     ## Optional dependency
 
     This module is only available when

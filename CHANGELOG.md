@@ -34,6 +34,8 @@
 
 * An image with an EXIF orientation tag gets correct boxes, masks and overlays; they were scaled to the unrotated image. Classification, embedding, captioning and zero-shot see it the right way up.
 
+* An animation or document opened with `pages: :all` is used as its first page, as when it is opened without that option. Detection, segmentation and background removal failed on it, and the other tasks described all of its pages stacked as one picture.
+
 * Declares `nx_image` as a dependency, so `Image.Segmentation` and `Image.Background` work without Bumblebee. Builds without Bumblebee no longer warn.
 
 * `Image.FaceDetection` letterboxes instead of stretching to the model's square input, so it finds faces in images wider or taller than about 2:1, with boxes of the right shape. Images far from square are also searched in up to 24 overlapping tiles, so small faces are found at full resolution.

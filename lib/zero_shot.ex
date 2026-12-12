@@ -58,6 +58,12 @@ if ImageVision.bumblebee_configured?() do
     which way up it is. The model is given the picture the right way
     up, as a viewer shows it.
 
+    ## Animations and documents
+
+    An animated GIF or a PDF opened with `pages: :all` holds every page.
+    The model is given the first page. Split the image with
+    `Image.extract_pages/1` to use every page.
+
     ## Optional dependency
 
     This module is only available when [Bumblebee](https://hex.pm/packages/bumblebee),

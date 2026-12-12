@@ -53,6 +53,14 @@ if ImageVision.ortex_configured?() do
         {:ok, {upright, _flags}} = Image.autorotate(image)
         {:ok, crop} = Image.crop(upright, x, y, width, height)
 
+    ## Animations and documents
+
+    An animated GIF or a PDF opened with `pages: :all` holds every page.
+    `detect/2` finds the objects in the first page, and
+    `draw_bbox_with_labels/3` returns the first page with the boxes
+    drawn on it. Split the image with `Image.extract_pages/1` to use
+    every page.
+
     ## Optional dependency
 
     This module is only available when [Ortex](https://hex.pm/packages/ortex)

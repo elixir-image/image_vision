@@ -29,6 +29,8 @@ The same `t:Vix.Vips.Image.t/0` is the input for everything; the modules differ 
 
 Every result describes the picture the right way up. A photo with an EXIF orientation tag, as phones usually store them, is turned upright before the model sees it, and boxes, prompts, masks and cutouts are in the coordinates of the upright picture. The functions that draw or composite turn the image upright too; call `Image.autorotate/1` on it yourself before using a box or a mask with any other function, such as `Image.crop/5`.
 
+Every result is about one picture. An animated GIF or a PDF opened with `pages: :all` holds every page, and only the first is used. To use them all, split it with `Image.extract_pages/1` and call the task on each page.
+
 ## Classification — "what is this image about?"
 
 `Image.Classification` runs an ImageNet-trained backbone (ConvNeXt by default) and returns the top labels. It's the cheapest task in the library — fast inference, small model, no per-pixel work — so it's a good first reach for content tagging, search indexing, or anything that needs a coarse "what kind of image is this?" signal.

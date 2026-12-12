@@ -47,6 +47,12 @@ if ImageVision.ortex_configured?() do
     as a viewer shows the photo. Call `Image.autorotate/1` on the image
     yourself before combining it with a mask from `mask/2`.
 
+    ## Animations and documents
+
+    An animated GIF or a PDF opened with `pages: :all` holds every page.
+    The cutout and the mask are of the first page. Split the image with
+    `Image.extract_pages/1` to use every page.
+
     ## Optional dependency
 
     This module is only available when [Ortex](https://hex.pm/packages/ortex)
