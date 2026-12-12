@@ -33,7 +33,7 @@ if ImageVision.ortex_configured?() do
     ## Default model
 
     [BiRefNet lite](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX)
-    — MIT licensed, ~210 MB. Current state-of-the-art for salient
+    — MIT licensed, ~220 MB. Current state-of-the-art for salient
     object detection / dichotomous image segmentation, distilled into
     a smaller variant suitable for general use.
 

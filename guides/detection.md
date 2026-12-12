@@ -10,7 +10,7 @@ Every function returns `{:ok, value}` or `{:error, %Image.Error{}}`, and has a b
 iex> meetup = Image.open!("test/support/images/elixir_warsaw_meetup.png")
 iex> {:ok, detections} = Image.Detection.detect(meetup)
 iex> hd(detections)
-%{label: "laptop", score: 0.9610008001327515, box: {170, 323, 831, 612}}
+%{label: "laptop", score: 0.9610008597373962, box: {170, 323, 831, 612}}
 ```
 
 Each detection is a map with:

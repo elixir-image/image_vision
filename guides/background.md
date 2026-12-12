@@ -45,7 +45,7 @@ A photo with an EXIF orientation tag, as phones usually store them, gives a cuto
 `remove/2` and `mask/2` accept `:repo` and `:model_file` to swap in any compatible BiRefNet ONNX export:
 
 ```elixir
-# Full BiRefNet (~890 MB, higher quality, slower)
+# Full BiRefNet (~970 MB, higher quality, slower)
 iex> {:ok, cutout} = Image.Background.remove(image, repo: "onnx-community/BiRefNet-ONNX")
 ```
 
@@ -61,7 +61,7 @@ mix image_vision.download_models --background
 
 ## Default model
 
-[BiRefNet lite](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) is MIT licensed and ~210 MB. It's a distilled variant of the full BiRefNet that trades a small amount of accuracy for a much smaller model and faster inference. State-of-the-art for salient-object detection / dichotomous image segmentation as of mid-2024.
+[BiRefNet lite](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) is MIT licensed and ~220 MB. It's a distilled variant of the full BiRefNet that trades a small amount of accuracy for a much smaller model and faster inference. State-of-the-art for salient-object detection / dichotomous image segmentation as of mid-2024.
 
 ## Dependencies
 

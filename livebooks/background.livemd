@@ -27,7 +27,7 @@ Mix.install([
 Nx.global_default_backend(EXLA.Backend)
 ```
 
-`Image.Background` removes the background from any image — class-agnostic salient-object detection. The model decides what's the subject and isolates it. Powered by [BiRefNet lite](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) (MIT, ~210 MB; downloads on first call).
+`Image.Background` removes the background from any image — class-agnostic salient-object detection. The model decides what's the subject and isolates it. Powered by [BiRefNet lite](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) (MIT, ~220 MB; downloads on first call).
 
 ## Upload an image
 

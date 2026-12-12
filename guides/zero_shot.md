@@ -112,10 +112,8 @@ mix image_vision.download_models --zero-shot
 
 ## Dependencies
 
-Zero-shot classification requires `:bumblebee`, `:nx`, and an Nx backend such as `:exla`. Add to `mix.exs`:
+Zero-shot classification requires `:bumblebee`. `:nx` and `:exla` come with `image_vision`. Add to `mix.exs`:
 
 ```elixir
-{:bumblebee, "~> 0.6"},
-{:nx, "~> 0.10"},
-{:exla, "~> 0.10"}
+{:bumblebee, "~> 0.7"}
 ```

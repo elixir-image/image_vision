@@ -32,10 +32,10 @@ iex> {:ok, %{mask: mask}} = Image.Segmentation.segment(image, prompt: {:point, 6
 ### Segment by bounding box
 
 ```elixir
-iex> {:ok, %{mask: mask}} = Image.Segmentation.segment(image, prompt: {:box, 300, 100, 700, 700})
+iex> {:ok, %{mask: mask}} = Image.Segmentation.segment(image, prompt: {:box, 470, 300, 360, 370})
 ```
 
-The box is `{x, y, width, height}` in pixel coordinates of the image the right way up.
+The box is `{x, y, width, height}` in pixel coordinates of the image the right way up. Draw it close around the object: a box much larger than the object gives a poor mask.
 
 ### Multiple prompts
 
@@ -69,7 +69,7 @@ iex> segments |> Enum.take(4) |> Enum.map(&{&1.label, Float.round(&1.score, 2)})
 [{"cup", 1.0}, {"person", 1.0}, {"person", 0.99}, {"chair", 0.99}]
 ```
 
-Uses 250 COCO panoptic categories covering everyday objects and background regions.
+Uses the 133 COCO panoptic categories covering everyday objects and background regions.
 
 ## Composing results with the original image
 

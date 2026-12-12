@@ -5,8 +5,11 @@
 Four task families cover everything in the library:
 
 * **Classification** — "what is this image about?". Returns a list of labels.
+
 * **Detection** — "where are the things?". Returns bounding boxes plus labels.
+
 * **Segmentation** — "which pixels belong to which thing?". Returns pixel masks.
+
 * **Description** — "what's happening in this image, in words?". Returns a natural-language sentence.
 
 Most computer-vision tasks reduce to one of these four. Some applications — face-aware crops, background removal, content moderation — stitch two or three together.
@@ -14,7 +17,7 @@ Most computer-vision tasks reduce to one of these four. Some applications — fa
 ## The decision table
 
 | You want… | Use | Returns |
-| --- | --- | --- |
+|---|---|---|
 | One-line label for what's in the image | `Image.Classification.labels/2` | `{:ok, ["Blenheim spaniel"]}` |
 | Embedding vector for similarity / search | `Image.Classification.embed/2` | `{:ok, Nx.Tensor}` (768-dim by default) |
 | Classify against custom labels (no retraining) | `Image.ZeroShot.classify/3` | `{:ok, [%{label: "cat", score: 0.92}, …]}` |
@@ -33,7 +36,7 @@ Every result is about one picture. An animated GIF or a PDF opened with `pages: 
 
 ## Classification — "what is this image about?"
 
-`Image.Classification` runs an ImageNet-trained backbone (ConvNeXt by default) and returns the top labels. It's the cheapest task in the library — fast inference, small model, no per-pixel work — so it's a good first reach for content tagging, search indexing, or anything that needs a coarse "what kind of image is this?" signal.
+`Image.Classification` runs an ImageNet-trained backbone (ConvNeXt by default) and returns the top labels. It's the cheapest task in the library — fast inference, small model, no per-pixel work — so it's a good first reach for content tagging, search indexing, or anything that needs a coarse "what kind of image is this?" signal. It runs in a serving that has to be started first; see [Servings](#servings).
 
 ```elixir
 puppy = Image.open!("test/support/images/puppy.webp")
@@ -45,7 +48,7 @@ Image.Classification.labels(puppy, min_score: 0.1)
 #=> {:ok, ["Blenheim spaniel", "Sussex spaniel", "cocker spaniel", "English cocker spaniel", "cocker"]}
 ```
 
-For similarity search — "find me other images that look like this" — use `embed/2` instead. It returns the model's penultimate-layer activations as an `Nx.Tensor`, which you can dot-product against pre-computed embeddings of your library:
+For similarity search — "find me other images that look like this" — use `embed/2` instead. It uses a second model, DINOv2, in a serving of its own, and returns a feature vector as an `Nx.Tensor`, which you can dot-product against pre-computed embeddings of your library:
 
 ```elixir
 {:ok, query_vec} = Image.Classification.embed(puppy)
@@ -75,7 +78,7 @@ meetup = Image.open!("test/support/images/elixir_warsaw_meetup.png")
 Image.Detection.detect(meetup)
 #=> {:ok,
 #=>  [
-#=>    %{label: "laptop", box: {170, 323, 831, 612}, score: 0.9610008001327515},
+#=>    %{label: "laptop", box: {170, 323, 831, 612}, score: 0.9610008597373962},
 #=>    %{label: "cup", box: {140, 593, 196, 153}, score: 0.9338346123695374},
 #=>    %{label: "person", box: {993, 373, 269, 476}, score: 0.8782752156257629},
 #=>    ...
@@ -98,7 +101,7 @@ Image.FaceDetection.detect(portrait)
 #=>  ]}
 ```
 
-Both modules ship a `draw/2` helper that overlays the boxes on the image — useful for debugging and for the "show the user what the model saw" UX.
+Each module has a function that draws its results on the image — `Image.Detection.draw_bbox_with_labels/3` and `Image.FaceDetection.draw_boxes/3` — useful for debugging and for the "show the user what the model saw" UX.
 
 `Image.FaceDetection` is the basis for `image_plug`'s `gravity: :face` crop and `Ops.PixelateFaces`. See [`detection.md`](detection.md) for the general object case and [`image_plug`'s face-aware guide](https://hexdocs.pm/image_plug/face_aware.html) for the face-aware crop integration.
 
@@ -123,7 +126,7 @@ photo = Image.open!("test/support/images/puppy.webp")
 Promptable, with a bounding box:
 
 ```elixir
-{:ok, %{mask: mask}} = Image.Segmentation.segment(photo, prompt: {:box, 300, 100, 700, 700})
+{:ok, %{mask: mask}} = Image.Segmentation.segment(photo, prompt: {:box, 470, 300, 360, 370})
 ```
 
 Panoptic — every region gets a class:
@@ -163,11 +166,11 @@ Image.Captioning.caption(photo)
 #=> {:ok, "a small dog is sitting in the tall grass"}
 ```
 
-Captions are useful for accessibility (`alt` text generation), search (full-text indexing on caption strings), and content workflows (auto-tagging that would have to enumerate labels otherwise). The model is generative, so the same image can produce slightly different captions across runs unless you fix the seed; for stable indexing pin the generation parameters via `:generation_config`.
+Captions are useful for accessibility (`alt` text generation), search (full-text indexing on caption strings), and content workflows (auto-tagging that would have to enumerate labels otherwise). The default settings use greedy decoding, so the same image always gets the same caption, which is what an index needs.
 
-BLIP is the heaviest model in the library — a vision encoder plus a language decoder, a few hundred MB on disk and several seconds per inference on CPU. For high-throughput captioning you want a GPU-backed Nx backend (EXLA on CUDA or Metal); CPU works for low-volume use.
+BLIP is the heaviest model in the library — a vision encoder plus a language decoder, ~990 MB on disk, with one pass through the decoder for every word it writes. For high-throughput captioning you want EXLA on a GPU; CPU works for low-volume use. Like classification, it runs in a serving that has to be started first; see [Servings](#servings).
 
-See [`captioning.md`](captioning.md) for prompt templates, batch processing, and the generation-parameter knobs.
+See [`captioning.md`](captioning.md) for starting the serving, choosing a larger model, and changing the generation settings.
 
 ## Composing tasks
 
@@ -181,7 +184,7 @@ A few common combinations:
 
 * **Background swap** — `Background.remove/2` to extract the subject → composite onto a different background image with `Image.compose/3`. The "studio shot" effect from arbitrary phone photos.
 
-* **Object-aware blur** — `Detection.detect/2` → for each detection over a confidence threshold, blur outside the box. Useful for privacy redaction at scale.
+* **Object-aware blur** — `Detection.detect/2` → for each detection over a confidence threshold, blur inside the box. Useful for privacy redaction at scale.
 
 * **Visual search** — `Classification.embed/2` on every image at index time → store the vectors in a vector database → at query time, `embed` the query image and dot-product. This is the standard "more like this" search.
 
@@ -194,47 +197,73 @@ The library is designed to be composable: the modules don't share state, every f
 Different modules need different runtimes:
 
 | Module | Runtime | Notes |
-| --- | --- | --- |
-| `Image.Classification`, `Image.Captioning`, `Image.ZeroShot` | Bumblebee + Nx + EXLA | Hugging Face model loading; GPU-friendly via EXLA backend. |
-| `Image.Detection`, `Image.Segmentation`, `Image.Background` | Ortex + Nx | ONNX Runtime; faster cold-start than Bumblebee, no GPU acceleration on macOS. |
-| `Image.FaceDetection` | Ortex + Nx | YuNet ONNX model, ~340 KB on disk. |
+|---|---|---|
+| `Image.Classification`, `Image.Captioning`, `Image.ZeroShot` | Bumblebee | Runs on EXLA, on a CPU or a GPU. |
+| `Image.Detection`, `Image.Segmentation`, `Image.Background` | Ortex | ONNX Runtime, on the CPU. |
+| `Image.FaceDetection` | Ortex | ONNX Runtime, on the CPU. The model is ~340 KB. |
 
-Add `:image_vision` to your deps plus the runtime stack you need. The minimum to use everything is:
+Add `:image_vision` to your deps plus the runtime stack you need. `:nx` and `:exla` come with `:image_vision`. The minimum to use everything is:
 
 ```elixir
 def deps do
   [
     {:image_vision, "~> 0.6"},
-    {:bumblebee,    "~> 0.6"},
-    {:ortex,        "~> 0.1"},
-    {:nx,           "~> 0.10"},
-    {:exla,         "~> 0.10"}
+    {:bumblebee, "~> 0.7"},
+    {:ortex, "~> 0.1"}
   ]
 end
 ```
 
 If you only need Ortex-backed tasks (Detection / Segmentation / Background / FaceDetection), you can drop Bumblebee. If you only need Bumblebee-backed tasks (Classification / Captioning / ZeroShot), you can drop Ortex.
 
+### Servings
+
+`Image.Classification` and `Image.Captioning` each run in a Bumblebee serving, a supervised process that loads its model once. None is started by default, and until it is running a call returns an error with the reason `:serving_not_started`. Turn on the ones you use in `config/runtime.exs`:
+
+```elixir
+config :image_vision, :classifier, autostart: true
+config :image_vision, :embedder, autostart: true
+config :image_vision, :captioner, autostart: true
+```
+
+The classifier serves `classify/2` and `labels/2`, and the embedder serves `embed/2`. To run them in your own supervision tree instead, see [`classification.md`](classification.md) and [`captioning.md`](captioning.md).
+
+The other modules need no process of their own. They load their model on the first call and keep it in memory.
+
 ### Model cache
 
-All modules download their weights from HuggingFace on first use and cache them on disk. The default cache directory is OS-dependent:
+Every model is downloaded from HuggingFace on first use and cached on disk. The models that run on Ortex are in the `image_vision` cache directory. By default that is:
 
-* macOS: `~/Library/Caches/image_vision/`
-* Linux: `~/.cache/image_vision/`
-* configurable via `config :image_vision, :cache_dir, "/path/to/cache"`
+* **macOS** — `~/Library/Caches/image_vision/`.
 
-In a containerised deployment, mount that directory as a volume so the model weights survive container restarts. See `image_playground`'s Dockerfile for an example.
+* **Linux** — `~/.cache/image_vision/`.
+
+To use another directory, set `config :image_vision, :cache_dir, "/path/to/cache"`.
+
+The models that run on Bumblebee are in Bumblebee's own cache directory, which the `BUMBLEBEE_CACHE_DIR` environment variable sets. Its default is `~/Library/Caches/bumblebee/` on macOS and `~/.cache/bumblebee/` on Linux.
+
+In a containerised deployment, mount both directories as volumes so the model weights survive container restarts, or run `mix image_vision.download_models` while building the image.
 
 ### CPU vs GPU
 
-Every model runs on CPU out of the box. For higher throughput, configure EXLA with a CUDA or Metal backend; both `bumblebee` and `nx_image` honour the configured backend automatically. On Apple Silicon the Metal backend is the realistic option; on Linux + NVIDIA, CUDA is the standard. See [Nx's installation guide](https://hexdocs.pm/exla/EXLA.html) for backend setup.
+Every model runs on the CPU out of the box. The models that run on Bumblebee use a GPU when EXLA is built for one: CUDA for NVIDIA or ROCm for AMD, both on Linux. EXLA has no GPU support on macOS. See the [EXLA documentation](https://hexdocs.pm/exla/EXLA.html) for how to choose the build. The models that run on Ortex always use the CPU.
+
+On a CPU too, set `config :nx, default_backend: EXLA.Backend`. The images are converted and the results processed on Nx's default backend, and Nx's own pure-Elixir one is far slower.
 
 ## Related
 
 * [`classification.md`](classification.md) — full Classification API including `embed/2` and the model-config knobs.
+
 * [`zero_shot.md`](zero_shot.md) — CLIP-based custom-label classification.
-* [`detection.md`](detection.md) — RT-DETR object detection plus `draw/2` overlay.
+
+* [`detection.md`](detection.md) — RT-DETR object detection, and drawing the boxes and labels.
+
+* [`face_detection.md`](face_detection.md) — YuNet face detection, landmarks and face-aware crops.
+
 * [`segmentation.md`](segmentation.md) — promptable (SAM 2) and panoptic segmentation.
+
 * [`background.md`](background.md) — class-agnostic foreground extraction.
+
 * [`captioning.md`](captioning.md) — BLIP-based natural-language captioning.
+
 * [`image_plug`'s face-aware guide](https://hexdocs.pm/image_plug/face_aware.html) — `Image.FaceDetection` integrated into the URL-driven transform pipeline.

@@ -15,47 +15,65 @@ defmodule ImageVision do
     are they? Returns bounding boxes with class labels. Powered by
     Ortex.
 
-  Each module loads strong, permissively-licensed default models on
-  first call. Users do not have to know which model to pick, configure
-  a backend, or manage a server — the defaults Just Work.
+  * `Image.FaceDetection` — where are the faces? Returns boxes and
+    facial landmarks. Powered by Ortex.
+
+  * `Image.Background` — cuts out the foreground, whatever it is.
+    Powered by Ortex.
+
+  * `Image.Captioning` — describes an image in a sentence. Powered by
+    Bumblebee.
+
+  * `Image.ZeroShot` — scores an image against labels you supply.
+    Powered by Bumblebee.
+
+  Each module has a strong, permissively-licensed default model, so you
+  do not have to know which one to pick. `Image.Classification` and
+  `Image.Captioning` run in a process that has to be started first, as
+  described below. The others load their model on the first call.
 
   ## Configuration
 
   ### Cache directory for downloaded ONNX models
 
-  `Image.Segmentation` and `Image.Detection` download ONNX model
-  weights from HuggingFace on first call and cache them on disk.
+  The modules powered by Ortex download ONNX model weights from
+  HuggingFace on first call and cache them on disk.
   The cache directory can be configured:
 
       config :image_vision, :cache_dir, "/path/to/cache"
 
   If unset, the default is `:filename.basedir(:user_cache, "image_vision")`
-  (XDG-compliant per-user cache).
+  (XDG-compliant per-user cache). The modules powered by Bumblebee use
+  Bumblebee's own cache, which `BUMBLEBEE_CACHE_DIR` sets.
 
   ### Bumblebee servings (autostart)
 
-  `Image.Classification` runs a supervised Bumblebee serving. It can be
-  autostarted under `ImageVision.Supervisor` when the `:image_vision`
-  application starts. Configure in `config/runtime.exs`:
+  `Image.Classification` runs in two supervised Bumblebee servings, the
+  `:classifier` and the `:embedder`, and `Image.Captioning` in a third,
+  the `:captioner`. Each can be started under `ImageVision.Supervisor`
+  when the `:image_vision` application starts. Configure in
+  `config/runtime.exs`:
 
       config :image_vision, :classifier,
         model: {:hf, "facebook/convnext-tiny-224"},
         featurizer: {:hf, "facebook/convnext-tiny-224"},
         autostart: true
 
-  Setting `autostart: false` (the default) leaves the service unstarted
-  — call `Image.Classification.classifier/1` to retrieve a child spec
-  for your own supervision tree.
+  Setting `autostart: false` (the default) leaves the serving unstarted.
+  Call `Image.Classification.classifier/1`,
+  `Image.Classification.embedder/1` or `Image.Captioning.captioner/1`
+  for a child spec for your own supervision tree.
 
   ## Optional dependencies
 
   Each module compiles only when its underlying dependencies are
   present, so `:image_vision` costs nothing if you don't need it:
 
-  * `Image.Classification` requires `:bumblebee`, `:nx`, and an Nx
-    backend such as `:exla` at runtime.
+  * `Image.Classification`, `Image.Captioning` and `Image.ZeroShot`
+    require `:bumblebee`.
 
-  * `Image.Segmentation` and `Image.Detection` require `:ortex`.
+  * `Image.Segmentation`, `Image.Detection`, `Image.FaceDetection` and
+    `Image.Background` require `:ortex`.
 
   """
 

@@ -45,11 +45,11 @@ if ImageVision.ortex_configured?() do
     ## Default models
 
     * **Promptable** — `SharpAI/sam2-hiera-tiny-onnx` (SAM 2 Tiny,
-      Apache 2.0, encoder ~128 MB + decoder ~20 MB). Downloaded on
+      Apache 2.0, encoder ~134 MB + decoder ~21 MB). Downloaded on
       first call via `ImageVision.ModelCache`.
 
     * **Class-labeled** — `Xenova/detr-resnet-50-panoptic` (DETR
-      ResNet-50, Apache 2.0, ~172 MB). 250 COCO panoptic classes
+      ResNet-50, Apache 2.0, ~172 MB). 133 COCO panoptic classes
       covering everyday things and stuff.
 
     Both can be overridden via options — see `segment/2` and
@@ -455,7 +455,7 @@ if ImageVision.ortex_configured?() do
     Segments and labels every region in an image using DETR-panoptic.
 
     Returns one segment per detected object or region, each with a
-    class label, confidence score, and a binary mask. Covers 250 COCO
+    class label, confidence score, and a binary mask. Covers the 133 COCO
     panoptic categories including everyday objects (`person`, `car`,
     `dog`) and background regions (`sky`, `road`, `grass`).
 

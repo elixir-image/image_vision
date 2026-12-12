@@ -33,8 +33,8 @@ if ImageVision.bumblebee_configured?() do
     matter.
 
     Note that this is by far the heaviest of the library's default
-    models — the first call (or first app boot with `autostart: true`)
-    blocks on a ~990 MB download from HuggingFace.
+    models — starting the serving for the first time waits for a
+    ~990 MB download from HuggingFace.
 
     ## Configuration
 

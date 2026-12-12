@@ -3,9 +3,10 @@ defmodule ImageVision.ModelCache do
   On-disk cache for ONNX model weights downloaded from
   [HuggingFace](https://huggingface.co).
 
-  `Image.Segmentation` and `Image.Detection` use this cache to fetch
-  their default models on first call. Files are downloaded once and
-  reused for the lifetime of the cache directory.
+  `Image.Segmentation`, `Image.Detection`, `Image.FaceDetection` and
+  `Image.Background` use this cache to fetch their default models on
+  first call. Files are downloaded once and reused for the lifetime of
+  the cache directory.
 
   ## Cache directory
 

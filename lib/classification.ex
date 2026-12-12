@@ -51,7 +51,7 @@ if ImageVision.bumblebee_configured?() do
           featurizer_options: [],
           batch_size: 10,
           name: Image.Classification.Server,
-          autostart: true
+          autostart: false
 
         config :image_vision, :embedder,
           model: {:hf, "facebook/dinov2-base"},
@@ -69,14 +69,13 @@ if ImageVision.bumblebee_configured?() do
     classification or embedding entry point runs against a named
     serving process so the model loads once and is reused.
 
-    By default the classifier serving is autostarted by
-    `ImageVision.Supervisor` when the `:image_vision` application
-    starts. The embedding serving is not autostarted (most apps don't
-    need it).
+    Neither serving is started by default, so an application that does
+    not use them does not load their models. Set `autostart: true` in
+    the configuration to have `ImageVision.Supervisor` start one when
+    the `:image_vision` application starts.
 
-    To run a serving in your own supervision tree, set
-    `autostart: false` and use `classifier/1` or `embedder/1` to get
-    a child spec:
+    To run a serving in your own supervision tree instead, use
+    `classifier/1` or `embedder/1` to get a child spec:
 
         # application.ex
         def start(_type, _args) do

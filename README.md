@@ -106,21 +106,17 @@ iex> Image.ZeroShot.classify(puppy, ["a dog", "a cat", "a horse"])
 
 ## Prerequisites
 
-For the vast majority of users on Linux x86_64, macOS (Intel and Apple Silicon), and Windows x86_64, **no native toolchain is required**. The libraries used here ship precompiled native binaries for those platforms and `mix deps.get` is all you need.
+`image_vision` runs on macOS and Linux, on Intel and ARM. On Windows, use it inside WSL, since EXLA has no Windows build. Some dependencies compile native code when they are first installed, so you need:
 
-If your platform isn't covered by precompiled binaries — uncommon Linux distros, ARM Linux, glibc mismatches — you'll need:
+* **A C++ compiler and `make`**, always, for `:exla`. On macOS install the Xcode Command Line Tools (`xcode-select --install`). On Linux install `build-essential` (Debian and Ubuntu) or `gcc-c++` and `make` (Fedora and RHEL).
 
-* **A Rust toolchain** for `:ortex` (the ONNX runtime wrapper used by detection and segmentation) and for `:tokenizers` (pulled in transitively by `:bumblebee`). Install via [rustup](https://rustup.rs):
+* **A Rust toolchain**, when you use `:ortex`, which detection, face detection, segmentation and background removal need. Install it with [rustup](https://rustup.rs):
 
   ```bash
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
   ```
 
-* **A C compiler** for `:vix` (the libvips wrapper used by `:image`). On Linux install `build-essential` (Debian/Ubuntu) or `gcc` (Fedora/RHEL); on macOS install Xcode Command Line Tools (`xcode-select --install`).
-
-* **`libvips`** if you need advanced libvips features beyond what the precompiled NIF includes. On macOS: `brew install vips`. On Linux: your distro's `libvips-dev` / `vips-devel` package. Most users don't need this.
-
-If you see Cargo or `cc` errors during `mix deps.compile`, you've likely landed on a platform without precompiled coverage — install the toolchain above and re-run.
+The large libraries underneath (XLA, ONNX Runtime and libvips) are downloaded already built. A platform they have no build for, or one that the `:tokenizers` dependency of `:bumblebee` has none for, has to build them from source; see the documentation of the dependency that fails.
 
 ### Disk space and first-call latency
 
@@ -133,7 +129,7 @@ Model weights are downloaded on first call and cached on disk. Across all defaul
 | Detection | `onnx-community/rtdetr_r50vd` | ~175 MB |
 | Segmentation (SAM 2) | `SharpAI/sam2-hiera-tiny-onnx` | ~150 MB |
 | Segmentation (panoptic) | `Xenova/detr-resnet-50-panoptic` | ~175 MB |
-| Background removal | `onnx-community/BiRefNet_lite-ONNX` | ~210 MB |
+| Background removal | `onnx-community/BiRefNet_lite-ONNX` | ~220 MB |
 | Face detection | `opencv/face_detection_yunet` | ~340 KB |
 | Captioning | `Salesforce/blip-image-captioning-base` | ~990 MB |
 | Zero-shot classification | `openai/clip-vit-base-patch32` | ~605 MB |
@@ -183,7 +179,7 @@ All models are permissively licensed. Weights are downloaded automatically on fi
 | Object detection | [`onnx-community/rtdetr_r50vd`](https://huggingface.co/onnx-community/rtdetr_r50vd) | Apache 2.0 | ~175 MB |
 | Promptable segmentation | [`SharpAI/sam2-hiera-tiny-onnx`](https://huggingface.co/SharpAI/sam2-hiera-tiny-onnx) | Apache 2.0 | ~150 MB |
 | Panoptic segmentation | [`Xenova/detr-resnet-50-panoptic`](https://huggingface.co/Xenova/detr-resnet-50-panoptic) | Apache 2.0 | ~175 MB |
-| Background removal | [`onnx-community/BiRefNet_lite-ONNX`](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) | MIT | ~210 MB |
+| Background removal | [`onnx-community/BiRefNet_lite-ONNX`](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) | MIT | ~220 MB |
 | Face detection | [`opencv/face_detection_yunet`](https://huggingface.co/opencv/face_detection_yunet) | MIT | ~340 KB |
 | Captioning | [`Salesforce/blip-image-captioning-base`](https://huggingface.co/Salesforce/blip-image-captioning-base) | BSD-3-Clause | ~990 MB |
 | Zero-shot classification | [`openai/clip-vit-base-patch32`](https://huggingface.co/openai/clip-vit-base-patch32) | MIT | ~605 MB |

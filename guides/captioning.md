@@ -4,7 +4,7 @@
 
 ## Quick start
 
-The captioner is a heavyweight Bumblebee serving — it loads ~990 MB of weights and JIT-compiles a transformer decoder. It is **not** autostarted by default. Before calling `caption/2`, either configure autostart:
+The captioner is a heavyweight Bumblebee serving — it loads ~990 MB of weights and JIT-compiles a transformer decoder. It is **not** autostarted by default. Until it is running, `caption/2` returns an error with the reason `:serving_not_started`. Either configure autostart:
 
 ```elixir
 # config/runtime.exs
@@ -31,25 +31,56 @@ iex> Image.Captioning.caption(photo)
 
 The default is BLIP base (`Salesforce/blip-image-captioning-base`, BSD-3-Clause, ~990 MB) — a solid baseline that produces concise, generally accurate captions.
 
-For higher-quality captions at ~3× the size:
+For higher-quality captions at about twice the size (~1.9 GB):
 
 ```elixir
 config :image_vision, :captioner,
   model: {:hf, "Salesforce/blip-image-captioning-large"},
   featurizer: {:hf, "Salesforce/blip-image-captioning-large"},
   tokenizer: {:hf, "Salesforce/blip-image-captioning-large"},
-  generation_config: {:hf, "Salesforce/blip-image-captioning-large"}
+  generation_config: {:hf, "Salesforce/blip-image-captioning-large"},
+  autostart: true
 ```
 
 Avoid BLIP-2 (`Salesforce/blip2-*`) — its OPT decoder has non-commercial licensing.
 
 ## Tuning generation
 
-The default generation config is whatever the model ships with — usually around 20 tokens, greedy decoding. To tune (more tokens, beam search, sampling), set the relevant fields on the generation config via Bumblebee's loaded config and configure them at serving construction time. For most use cases the defaults are fine.
+The serving uses the generation settings published with the model. For the default model that is at most 20 tokens with greedy decoding, so the same image always gets the same caption. For most use cases the defaults are fine.
+
+`captioner/1` does not take other settings. To change them, build the serving with Bumblebee, start it under a name of your own, and pass that name as `:server`:
+
+```elixir
+# application.ex
+repository = {:hf, "Salesforce/blip-image-captioning-base"}
+{:ok, model} = Bumblebee.load_model(repository)
+{:ok, featurizer} = Bumblebee.load_featurizer(repository)
+{:ok, tokenizer} = Bumblebee.load_tokenizer(repository)
+{:ok, generation_config} = Bumblebee.load_generation_config(repository)
+
+# Up to 40 tokens, sampled, so captions vary from call to call
+generation_config =
+  Bumblebee.configure(generation_config,
+    max_new_tokens: 40,
+    strategy: %{type: :multinomial_sampling, top_p: 0.9}
+  )
+
+serving =
+  Bumblebee.Vision.image_to_text(model, featurizer, tokenizer, generation_config,
+    compile: [batch_size: 1],
+    defn_options: [compiler: EXLA]
+  )
+
+children = [{Nx.Serving, serving: serving, name: MyApp.Captioner, batch_timeout: 100}]
+```
+
+```elixir
+iex> {:ok, caption} = Image.Captioning.caption(photo, server: MyApp.Captioner)
+```
 
 ## Pre-downloading
 
-The default BLIP weights are ~990 MB — by far the heaviest of the library's defaults. Pre-download to avoid blocking on first call:
+The default BLIP weights are ~990 MB — by far the heaviest of the library's defaults. They are downloaded when the serving first starts. Pre-download them so that the application does not wait:
 
 ```bash
 mix image_vision.download_models --caption
@@ -57,7 +88,7 @@ mix image_vision.download_models --caption
 
 ## Why captioning is heavy
 
-A vision classifier runs the encoder once per image and is done. A captioner runs the encoder once, then runs the text decoder *autoregressively* — one forward pass per generated token. A 20-word caption is ~20 forward passes through the decoder. That's why generation is slower than classification, and why we autostart the serving so the model only loads once across the lifetime of the application.
+A vision classifier runs the encoder once per image and is done. A captioner runs the encoder once, then runs the text decoder *autoregressively* — one forward pass per generated token. A 20-word caption is ~20 forward passes through the decoder. That's why generation is slower than classification, and why it runs in a serving: the model loads once, when the serving starts, and every call uses it.
 
 ## Default model
 
@@ -65,10 +96,8 @@ A vision classifier runs the encoder once per image and is done. A captioner run
 
 ## Dependencies
 
-Captioning requires `:bumblebee`, `:nx`, and an Nx backend such as `:exla`. Add to `mix.exs`:
+Captioning requires `:bumblebee`. `:nx` and `:exla` come with `image_vision`. Add to `mix.exs`:
 
 ```elixir
-{:bumblebee, "~> 0.6"},
-{:nx, "~> 0.10"},
-{:exla, "~> 0.10"}
+{:bumblebee, "~> 0.7"}
 ```
