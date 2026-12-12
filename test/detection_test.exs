@@ -272,6 +272,54 @@ defmodule Image.DetectionTest do
     end
   end
 
+  describe "draw_bbox_with_labels/3 with any text as a label" do
+    test "draws characters that are special in XML as text" do
+      # Each label is one the SVG parser rejects or reads as markup when
+      # it is not escaped. The label after it has the same length and
+      # looks different.
+      for {label, other} <- [
+            {"salt & pepper", "salt + pepper"},
+            {"a < b", "a > b"},
+            {"]]>", "]]<"},
+            {"&amp;", "&    "},
+            {"&bogus;", "&Bogus;"},
+            {"<b>dog</b>", "   dog    "},
+            {"<!-- dog -->", "            "}
+          ] do
+        assert {:ok, drawn} = draw_label(label)
+        assert OrientedImages.pixels(drawn) != OrientedImages.pixels(draw_label!(other)), label
+      end
+    end
+
+    test "does not draw markup in a label" do
+      # The box and the label are in the top of the image, so the bottom
+      # row changes only if the rectangle is drawn.
+      label = ~s|</text><rect width="400" height="80" fill="red"/><text>|
+
+      assert {:ok, drawn} = draw_label(label)
+      assert Image.get_pixel!(drawn, 399, 79) == Image.get_pixel!(draw_label!("dog"), 399, 79)
+    end
+
+    test "leaves out control characters, which an SVG cannot hold" do
+      expected = OrientedImages.pixels(draw_label!("dog"))
+
+      for label <- ["\edog", "d\aog", "dog\f", "do\x01g", "dog\uFFFE", "\uFFFFdog"] do
+        assert OrientedImages.pixels(draw_label!(label)) == expected, inspect(label)
+      end
+    end
+
+    defp draw_label(label) do
+      image = Image.new!(400, 80, color: [0, 60, 120])
+      detection = %{label: label, score: 0.5, box: {4, 24, 100, 20}}
+      Image.Detection.draw_bbox_with_labels([detection], image)
+    end
+
+    defp draw_label!(label) do
+      {:ok, drawn} = draw_label(label)
+      drawn
+    end
+  end
+
   describe "draw_bbox_with_labels/3 with an integer score" do
     test "draws the same as with a float" do
       image = Image.open!(Path.join(@images, "cat.png"))

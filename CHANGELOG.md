@@ -36,6 +36,8 @@
 
 * An animation or document opened with `pages: :all` is used as its first page, as when it is opened without that option. Detection, segmentation and background removal failed on it, and the other tasks described all of its pages stacked as one picture.
 
+* `Image.Detection.draw_bbox_with_labels/3` draws a label as plain text. One with `&`, `<` or a control character failed with an XML parse error, and markup in a label was drawn as part of the picture.
+
 * Declares `nx_image` as a dependency, so `Image.Segmentation` and `Image.Background` work without Bumblebee. Builds without Bumblebee no longer warn.
 
 * `Image.FaceDetection` letterboxes instead of stretching to the model's square input, so it finds faces in images wider or taller than about 2:1, with boxes of the right shape. Images far from square are also searched in up to 24 overlapping tiles, so small faces are found at full resolution.

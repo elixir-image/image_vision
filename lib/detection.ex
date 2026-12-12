@@ -252,7 +252,9 @@ if ImageVision.ortex_configured?() do
 
     ### Arguments
 
-    * `detections` is the list returned from `detect/2`.
+    * `detections` is the list returned from `detect/2`, or any list of
+      `t:detection/0` maps. A `:label` can be any text: it is drawn as
+      it is, without its control characters.
 
     * `image` is the image upon which detection was run. It is turned
       upright first if it has an EXIF orientation tag.
@@ -387,7 +389,7 @@ if ImageVision.ortex_configured?() do
       boxes_svg =
         Enum.map_join(detections, fn %{label: label, score: score, box: {x, y, w, h}} ->
           color = Map.fetch!(label_colors, label)
-          text = "#{label} #{Float.round(score * 100.0, 1)}%"
+          text = "#{remove_control_characters(label)} #{Float.round(score * 100.0, 1)}%"
           label_y = max(0, y - label_height)
           label_w = round(String.length(text) * font_size * 0.55) + 8
 
@@ -397,7 +399,7 @@ if ImageVision.ortex_configured?() do
           <rect x="#{x}" y="#{label_y}" width="#{label_w}" height="#{label_height}"
                 fill="#{color}" opacity="#{opacity}"/>
           <text x="#{x + 4}" y="#{label_y + text_baseline}"
-                font-family="sans-serif" font-size="#{font_size}" font-weight="bold" fill="white">#{text}</text>
+                font-family="sans-serif" font-size="#{font_size}" font-weight="bold" fill="white">#{escape(text)}</text>
           """
         end)
 
@@ -405,6 +407,21 @@ if ImageVision.ortex_configured?() do
            {:ok, overlay} <- svg_overlay(boxes_svg, image) do
         Image.compose(image, overlay)
       end
+    end
+
+    # The characters an XML document cannot hold, even escaped. A label
+    # is valid UTF-8 without NUL, which `detection?/1` checks.
+    defp remove_control_characters(label) do
+      String.replace(label, ~r/[\x{1}-\x{8}\x{B}\x{C}\x{E}-\x{1F}\x{FFFE}\x{FFFF}]/u, "")
+    end
+
+    # A label can be any text, so what is special in XML is escaped: it
+    # would otherwise break the SVG or add shapes to it.
+    defp escape(text) do
+      text
+      |> String.replace("&", "&amp;")
+      |> String.replace("<", "&lt;")
+      |> String.replace(">", "&gt;")
     end
 
     defp svg_overlay(body, image) do
