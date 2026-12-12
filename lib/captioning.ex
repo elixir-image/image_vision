@@ -216,18 +216,24 @@ if ImageVision.bumblebee_configured?() do
     ### Options
 
     * `:backend` is any valid Nx backend used for the image-to-tensor
-      conversion. The default is `Nx.default_backend/0`.
+      conversion. The default is `Nx.default_backend/0`. When the serving is on another node,
+      that node must be able to read the backend's tensors: EXLA can
+      when both nodes have it, and `Nx.BinaryBackend` always can.
 
-    * `:server` is the name of the captioning serving process. The
-      default is `Image.Captioning.Server`.
+    * `:server` is the serving to call: its name, as `Nx.Serving` takes
+      it. A name is looked up on this node and then on the connected
+      ones, `{:local, name}` only on this node, and
+      `{:distributed, name}` on any node. The default is
+      `Image.Captioning.Server`.
 
     ### Returns
 
     * `{:ok, caption}` with the caption as a `t:String.t/0`, or
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
-      when `image` is not an image, and `:serving_not_started` when the
-      `:server` process is not running.
+      when `image` is not an image, `:serving_not_started` when the
+      `:server` is not running, and `:inference_failed` when it fails
+      or stops during the call.
 
     ### Example
 
@@ -247,9 +253,9 @@ if ImageVision.bumblebee_configured?() do
       backend = Keyword.get(options, :backend, Nx.default_backend())
       server = Keyword.get(options, :server, @default_captioner_name)
 
-      with {:ok, server} <- ImageVision.Errors.running_serving(server, :caption),
-           {:ok, tensor} <- to_caption_tensor(image, backend) do
-        %{results: [%{text: text} | _rest]} = Nx.Serving.batched_run(server, tensor)
+      with {:ok, tensor} <- to_caption_tensor(image, backend),
+           {:ok, %{results: [%{text: text} | _rest]}} <-
+             ImageVision.Serving.run(server, tensor, :results, :caption) do
         {:ok, text}
       end
     end

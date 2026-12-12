@@ -22,7 +22,7 @@
 
 ### Fixed
 
-* A Bumblebee-backed call whose serving is not running returns `:serving_not_started` instead of exiting. `compose_overlay/3` reports a failed overlay instead of skipping it.
+* A Bumblebee-backed call whose serving is not running on any connected node returns `:serving_not_started`, and one that stops during the call `:inference_failed`, instead of exiting. `compose_overlay/3` reports a failed overlay instead of skipping it.
 
 * Declares `nx_image` as a dependency, so `Image.Segmentation` and `Image.Background` work without Bumblebee. Builds without Bumblebee no longer warn.
 

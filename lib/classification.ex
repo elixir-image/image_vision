@@ -316,9 +316,14 @@ if ImageVision.bumblebee_configured?() do
     ### Options
 
     * `:backend` is any valid Nx backend. The default is
-      `Nx.default_backend/0`.
+      `Nx.default_backend/0`. When the serving is on another node,
+      that node must be able to read the backend's tensors: EXLA can
+      when both nodes have it, and `Nx.BinaryBackend` always can.
 
-    * `:server` is the name of the serving process. The default is
+    * `:server` is the serving to call: its name, as `Nx.Serving` takes
+      it. A name is looked up on this node and then on the connected
+      ones, `{:local, name}` only on this node, and
+      `{:distributed, name}` on any node. The default is
       `Image.Classification.Server`.
 
     ### Returns
@@ -327,8 +332,9 @@ if ImageVision.bumblebee_configured?() do
       or
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
-      when `image` is not an image, and `:serving_not_started` when
-      the `:server` process is not running.
+      when `image` is not an image, `:serving_not_started` when the
+      `:server` is not running, and `:inference_failed` when it fails
+      or stops during the call.
 
     ### Example
 
@@ -350,9 +356,8 @@ if ImageVision.bumblebee_configured?() do
       backend = Keyword.get(options, :backend, Nx.default_backend())
       server = Keyword.get(options, :server, @default_classifier_name)
 
-      with {:ok, server} <- ImageVision.Errors.running_serving(server, :classify),
-           {:ok, tensor} <- to_classification_tensor(image, backend) do
-        {:ok, Nx.Serving.batched_run(server, tensor)}
+      with {:ok, tensor} <- to_classification_tensor(image, backend) do
+        ImageVision.Serving.run(server, tensor, :predictions, :classify)
       end
     end
 
@@ -414,13 +419,18 @@ if ImageVision.bumblebee_configured?() do
     ### Options
 
     * `:backend` is any valid Nx backend. The default is
-      `Nx.default_backend/0`.
+      `Nx.default_backend/0`. When the serving is on another node,
+      that node must be able to read the backend's tensors: EXLA can
+      when both nodes have it, and `Nx.BinaryBackend` always can.
 
     * `:min_score` is the minimum score, a float between `0.0` and
       `1.0`, that a label must meet to be returned. The default is
       `0.5`.
 
-    * `:server` is the name of the serving process. The default is
+    * `:server` is the serving to call: its name, as `Nx.Serving` takes
+      it. A name is looked up on this node and then on the connected
+      ones, `{:local, name}` only on this node, and
+      `{:distributed, name}` on any node. The default is
       `Image.Classification.Server`.
 
     ### Returns
@@ -526,10 +536,15 @@ if ImageVision.bumblebee_configured?() do
     ### Options
 
     * `:backend` is any valid Nx backend. The default is
-      `Nx.default_backend/0`.
+      `Nx.default_backend/0`. When the serving is on another node,
+      that node must be able to read the backend's tensors: EXLA can
+      when both nodes have it, and `Nx.BinaryBackend` always can.
 
-    * `:server` is the name of the embedding serving process. The
-      default is `Image.Classification.EmbeddingServer`.
+    * `:server` is the serving to call: its name, as `Nx.Serving` takes
+      it. A name is looked up on this node and then on the connected
+      ones, `{:local, name}` only on this node, and
+      `{:distributed, name}` on any node. The default is
+      `Image.Classification.EmbeddingServer`.
 
     ### Returns
 
@@ -537,8 +552,9 @@ if ImageVision.bumblebee_configured?() do
       `{embedding_size}` (e.g. `{768}` for DINOv2-base), or
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
-      when `image` is not an image, and `:serving_not_started` when
-      the `:server` process is not running.
+      when `image` is not an image, `:serving_not_started` when the
+      `:server` is not running, and `:inference_failed` when it fails
+      or stops during the call.
 
     ### Example
 
@@ -560,10 +576,9 @@ if ImageVision.bumblebee_configured?() do
       backend = Keyword.get(options, :backend, Nx.default_backend())
       server = Keyword.get(options, :server, @default_embedder_name)
 
-      with {:ok, server} <- ImageVision.Errors.running_serving(server, :embed),
-           {:ok, tensor} <- to_classification_tensor(image, backend) do
-        %{embedding: embedding} = Nx.Serving.batched_run(server, tensor)
-        {:ok, embedding}
+      with {:ok, tensor} <- to_classification_tensor(image, backend),
+           {:ok, output} <- ImageVision.Serving.run(server, tensor, :embedding, :embed) do
+        {:ok, output.embedding}
       end
     end
 

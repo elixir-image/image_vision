@@ -5,8 +5,8 @@ if ImageVision.ortex_configured?() do
     # `Ortex.load/3` and `Ortex.run/2` raise a `RuntimeError` carrying
     # the ONNX Runtime message on any failure and offer no function that
     # returns a tagged tuple, so this module is the boundary that turns
-    # those raises into `{:error, %Image.Error{}}`. Nothing else in the
-    # library rescues.
+    # those raises into `{:error, %Image.Error{}}`. `ImageVision.Serving`
+    # does the same for the Bumblebee servings.
 
     # Ortex defines no type for its model struct.
     @type model :: %Ortex.Model{}

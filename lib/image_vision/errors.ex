@@ -39,31 +39,6 @@ defmodule ImageVision.Errors do
     raise exception
   end
 
-  # `Nx.Serving.batched_run/2` exits when no serving is registered
-  # under the name, so the Bumblebee-backed modules check for the
-  # process before calling it.
-  @doc false
-  @spec running_serving(term(), atom()) :: {:ok, atom()} | {:error, Image.Error.t()}
-  def running_serving(server, operation) when is_atom(server) do
-    if is_pid(Process.whereis(server)) do
-      {:ok, server}
-    else
-      {:error,
-       Image.Error.exception(
-         reason: :serving_not_started,
-         operation: operation,
-         value: server,
-         message:
-           "The serving #{inspect(server)} is not running. Start it in your supervision " <>
-             "tree or enable autostart in the :image_vision configuration"
-       )}
-    end
-  end
-
-  def running_serving(server, operation) do
-    invalid_argument(server, operation, "a serving name (an atom) for :server")
-  end
-
   @doc false
   @spec map_ok(Enumerable.t(), (term() -> {:ok, value} | {:error, error})) ::
           {:ok, [value]} | {:error, error}
