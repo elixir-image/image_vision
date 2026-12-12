@@ -33,7 +33,27 @@ defmodule ImageVision.OrientationTest do
 
       assert OrientedImages.pixels(upright) == OrientedImages.pixels(picture)
       assert Image.pages(upright) == 1
-      assert {:error, _no_such_field} = Vimage.header_value(upright, "page-height")
+
+      # An image that kept the page height would split into pages again.
+      assert {:ok, enlarged} = Image.resize(upright, 3)
+      assert Image.pages(enlarged) == 1
+      assert Image.height(enlarged) == Image.height(picture) * 3
+    end
+
+    test "decodes only the first page" do
+      picture = Image.open!(Path.join(__DIR__, "support/images/cat.png"))
+      {:ok, file} = Image.write(picture, :memory, suffix: ".png")
+
+      unreadable =
+        file
+        |> binary_part(0, div(byte_size(file), 2))
+        |> Image.from_binary!(fail_on: :truncated)
+
+      pages = stack([picture, unreadable, unreadable], Image.height(picture))
+
+      assert {:error, _cannot_decode} = Vimage.write_to_binary(pages)
+      assert {:ok, upright} = Orientation.upright(pages)
+      assert OrientedImages.pixels(upright) == OrientedImages.pixels(picture)
     end
 
     test "turns the first page upright for every orientation" do
@@ -63,14 +83,22 @@ defmodule ImageVision.OrientationTest do
   # As `Image.open/2` gives an animation with `pages: :all`: one tall
   # image, with the number of pages and the height of one in its headers.
   defp stack(pages, page_height) do
-    stacked = Operation.arrayjoin!(pages, across: 1)
+    pages
+    |> Operation.arrayjoin!(across: 1)
+    |> with_page_headers(length(pages), page_height)
+  end
 
-    {:ok, stacked} =
-      Image.mutate(stacked, fn mutable_image ->
-        :ok = MutableImage.set(mutable_image, "n-pages", :gint, length(pages))
+  # `Image.mutate/2` on the image itself would decode all of it. An
+  # inserted image takes the headers of the one it is inserted over.
+  defp with_page_headers(image, count, page_height) do
+    pixel = Operation.black!(1, 1, bands: Image.bands(image))
+
+    {:ok, pixel} =
+      Image.mutate(pixel, fn mutable_image ->
+        :ok = MutableImage.set(mutable_image, "n-pages", :gint, count)
         MutableImage.set(mutable_image, "page-height", :gint, page_height)
       end)
 
-    stacked
+    Operation.insert!(pixel, image, 0, 0, expand: true)
   end
 end

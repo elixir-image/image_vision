@@ -13,7 +13,6 @@ defmodule ImageVision.Orientation do
   # is used, as it is when the file is opened without that option.
 
   alias Vix.Vips.Image, as: Vimage
-  alias Vix.Vips.MutableImage
 
   # The image returned has no orientation tag, so turning it upright
   # again, as `Image.thumbnail/3` would, does nothing.
@@ -26,33 +25,14 @@ defmodule ImageVision.Orientation do
     end
   end
 
+  # Each page is decoded only when it is used, so a long document costs
+  # no more than its first page. The pages carry none of the headers of
+  # the whole image that would split them again.
   defp first_page(image) do
-    case Vimage.header_value(image, "page-height") do
-      {:ok, page_height} -> first_page(image, page_height)
-      {:error, _no_such_header} -> {:ok, image}
+    case Image.extract_pages(image) do
+      {:ok, [page | _rest]} -> {:ok, page}
+      {:error, %Image.Error{reason: :missing_page_height}} -> {:ok, image}
+      {:error, error} -> {:error, error}
     end
-  end
-
-  # The headers are removed first: `Image.crop/5` crops every page of an
-  # image that has them, and they no longer describe the page.
-  defp first_page(image, page_height) do
-    with {:ok, plain} <- Image.mutate(image, &remove_page_headers/1) do
-      if pages?(image, page_height) do
-        Image.crop(plain, 0, 0, Image.width(plain), page_height)
-      else
-        {:ok, plain}
-      end
-    end
-  end
-
-  defp pages?(image, page_height) do
-    height = Image.height(image)
-    page_height > 0 and page_height < height and rem(height, page_height) == 0
-  end
-
-  defp remove_page_headers(mutable_image) do
-    MutableImage.remove(mutable_image, "page-height")
-    MutableImage.remove(mutable_image, "n-pages")
-    :ok
   end
 end
