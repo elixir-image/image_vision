@@ -126,5 +126,36 @@ defmodule Image.BackgroundTest do
       assert_raise Image.Error, fn -> Image.Background.remove!(nil) end
       assert_raise Image.Error, fn -> Image.Background.mask!(nil) end
     end
+
+    test "an invalid option returns :invalid_argument" do
+      image = Image.open!(@image_path)
+
+      for option <- [:repo, :model_file], bad <- [nil, "", :repo, 42, <<255>>] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Background.mask(image, [{option, bad}])
+
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Background.remove(image, [{option, bad}])
+      end
+
+      for bad <- [nil, "options", %{repo: "repo"}, [{"repo", "repo"}]] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Background.mask(image, bad)
+      end
+    end
+  end
+
+  describe "mask/2 with a model for another task" do
+    @describetag :ml
+
+    test "returns :inference_failed" do
+      image = Image.open!(@image_path)
+
+      assert {:error, %Image.Error{reason: :inference_failed}} =
+               Image.Background.mask(image,
+                 repo: "SharpAI/sam2-hiera-tiny-onnx",
+                 model_file: "encoder.onnx"
+               )
+    end
   end
 end

@@ -72,6 +72,8 @@ if ImageVision.ortex_configured?() do
 
     """
 
+    import ImageVision.Options, only: [is_coordinate: 1]
+
     alias Vix.Vips.Image, as: Vimage
 
     # --- SAM 2 defaults -------------------------------------------------
@@ -244,6 +246,21 @@ if ImageVision.ortex_configured?() do
     @imagenet_mean [0.485, 0.456, 0.406]
     @imagenet_std [0.229, 0.224, 0.225]
 
+    @segment_options [
+      repo: :string,
+      encoder_file: :string,
+      decoder_file: :string,
+      min_score: :unit_interval
+    ]
+    @panoptic_options [repo: :string, model_file: :string, min_score: :unit_interval]
+
+    # The encoder's high_res_feats_0, high_res_feats_1 and image_embed.
+    @encoder_shapes [{1, nil, nil, nil}, {1, nil, nil, nil}, {1, nil, nil, nil}]
+    # Three candidate masks and the score of each.
+    @decoder_shapes [{1, 3, 256, 256}, {1, 3}]
+    # A class, a box and a mask per query.
+    @panoptic_shapes [{1, nil, nil}, {1, nil, 4}, {1, nil, nil, nil}]
+
     # Colours `compose_overlay/3` cycles through, one per segment.
     @overlay_colors [
       [255, 0, 0],
@@ -310,8 +327,8 @@ if ImageVision.ortex_configured?() do
       as a list sorted by descending score. When `false` (default),
       returns only the best mask as a single `t:mask_result/0`.
 
-    * `:min_score` — minimum IoU score to return when `:multimask` is
-      `true`. The default is `0.0`.
+    * `:min_score` — minimum IoU score, a float in `[0.0, 1.0]`, to
+      return when `:multimask` is `true`. The default is `0.0`.
 
     * `:repo` — HuggingFace repo for the SAM 2 ONNX models. Default
       is `"SharpAI/sam2-hiera-tiny-onnx"`.
@@ -331,10 +348,11 @@ if ImageVision.ortex_configured?() do
       sorted by descending `:score` when `:multimask` is `true`, or
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
-      when `image` is not an image or `:prompt` is not one of the forms
-      above, `:download_failed` or `:model_load_failed` when a model
+      when `image` is not an image, `:prompt` is not one of the forms
+      above or another option is not valid, `:download_failed`,
+      `:cache_dir_unavailable` or `:model_load_failed` when a model
       cannot be fetched or loaded, and `:inference_failed` when a model
-      fails to run.
+      fails to run or is not a SAM 2 model.
 
     ### Example
 
@@ -351,7 +369,8 @@ if ImageVision.ortex_configured?() do
     def segment(image, options \\ [])
 
     def segment(%Vimage{} = image, options) do
-      with {:ok, image} <- ImageVision.Orientation.upright(image) do
+      with :ok <- ImageVision.Options.validate(options, :segment, @segment_options),
+           {:ok, image} <- ImageVision.Orientation.upright(image) do
         segment_upright(image, options)
       end
     end
@@ -439,8 +458,8 @@ if ImageVision.ortex_configured?() do
 
     ### Options
 
-    * `:min_score` — minimum confidence score to include a segment.
-      The default is `0.5`.
+    * `:min_score` — minimum confidence score, a float in
+      `[0.0, 1.0]`, to include a segment. The default is `0.5`.
 
     * `:repo` — HuggingFace repo for the ONNX model. Default is
       `"Xenova/detr-resnet-50-panoptic"`.
@@ -456,10 +475,11 @@ if ImageVision.ortex_configured?() do
       meets `:min_score`, or
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
-      when `image` is not an image, `:download_failed` or
+      when `image` is not an image or an option is not valid,
+      `:download_failed`, `:cache_dir_unavailable` or
       `:model_load_failed` when the model or its label map cannot be
       fetched or loaded, and `:inference_failed` when the model fails
-      to run.
+      to run or is not a DETR-panoptic model.
 
     ### Example
 
@@ -474,6 +494,16 @@ if ImageVision.ortex_configured?() do
     def segment_panoptic(image, options \\ [])
 
     def segment_panoptic(%Vimage{} = image, options) do
+      with :ok <- ImageVision.Options.validate(options, :segment_panoptic, @panoptic_options) do
+        segment_panoptic_valid(image, options)
+      end
+    end
+
+    def segment_panoptic(image, _options) do
+      ImageVision.Errors.invalid_image(image, :segment_panoptic)
+    end
+
+    defp segment_panoptic_valid(image, options) do
       min_score = Keyword.get(options, :min_score, @default_min_score)
       repo = Keyword.get(options, :repo, @detr_repo)
       model_file = Keyword.get(options, :model_file, @detr_model_file)
@@ -482,7 +512,8 @@ if ImageVision.ortex_configured?() do
            {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, model_file),
            {:ok, id2label} <- load_detr_labels(repo),
            {:ok, batch} <- detr_preprocess(image),
-           {:ok, {logits, _pred_boxes, pred_masks}} <- ImageVision.Onnx.run(model, batch) do
+           {:ok, {logits, _pred_boxes, pred_masks}} <-
+             ImageVision.Onnx.run(model, batch, @panoptic_shapes) do
         logits = Nx.backend_transfer(logits, Nx.default_backend())
         pred_masks = Nx.backend_transfer(pred_masks, Nx.default_backend())
 
@@ -492,10 +523,6 @@ if ImageVision.ortex_configured?() do
           min_score: min_score
         )
       end
-    end
-
-    def segment_panoptic(image, _options) do
-      ImageVision.Errors.invalid_image(image, :segment_panoptic)
     end
 
     @doc """
@@ -667,35 +694,19 @@ if ImageVision.ortex_configured?() do
             {:ok, Vimage.t()} | {:error, Image.error()}
     def compose_overlay(image, segments, options \\ [])
 
-    def compose_overlay(%Vimage{} = image, segments, options) when is_list(segments) do
-      alpha = Keyword.get(options, :alpha, 0.5)
-
-      cond do
-        not Enum.all?(segments, &segment_with_mask?/1) ->
+    def compose_overlay(%Vimage{} = image, segments, options) do
+      with :ok <- ImageVision.Options.validate(options, :compose_overlay, alpha: :unit_interval) do
+        if ImageVision.Options.list_of?(segments, &segment_with_mask?/1) do
+          alpha = Keyword.get(options, :alpha, 0.5)
+          overlay_segments(image, segments, round(alpha * 255))
+        else
           ImageVision.Errors.invalid_argument(
             segments,
             :compose_overlay,
             "a list of maps with a :mask image"
           )
-
-        not (is_number(alpha) and alpha >= 0 and alpha <= 1) ->
-          ImageVision.Errors.invalid_argument(
-            alpha,
-            :compose_overlay,
-            "a number in [0.0, 1.0] for :alpha"
-          )
-
-        true ->
-          overlay_segments(image, segments, round(alpha * 255))
+        end
       end
-    end
-
-    def compose_overlay(%Vimage{}, segments, _options) do
-      ImageVision.Errors.invalid_argument(
-        segments,
-        :compose_overlay,
-        "a list of maps with a :mask image"
-      )
     end
 
     def compose_overlay(image, _segments, _options) do
@@ -796,7 +807,7 @@ if ImageVision.ortex_configured?() do
     defp sam_encode(encoder, tensor) do
       # Model outputs in order: high_res_feats_0, high_res_feats_1, image_embed
       with {:ok, {high_res_feats_0, high_res_feats_1, image_embed}} <-
-             ImageVision.Onnx.run(encoder, tensor) do
+             ImageVision.Onnx.run(encoder, tensor, @encoder_shapes) do
         {:ok, {image_embed, high_res_feats_0, high_res_feats_1}}
       end
     end
@@ -810,14 +821,14 @@ if ImageVision.ortex_configured?() do
     end
 
     defp encode_sam_prompt({:point, x, y}, _orig_w, _orig_h, scale)
-         when is_number(x) and is_number(y) do
+         when is_coordinate(x) and is_coordinate(y) do
       coords = Nx.tensor([[[x / scale, y / scale]]], type: :f32)
       labels = Nx.tensor([[1]], type: :f32)
       {:ok, {coords, labels}}
     end
 
     defp encode_sam_prompt({:box, x, y, w, h}, _orig_w, _orig_h, scale)
-         when is_number(x) and is_number(y) and is_number(w) and is_number(h) do
+         when is_coordinate(x) and is_coordinate(y) and is_coordinate(w) and is_coordinate(h) do
       # Box uses two corner points with labels 2 (top-left) and 3 (bottom-right)
       coords =
         Nx.tensor(
@@ -830,7 +841,7 @@ if ImageVision.ortex_configured?() do
     end
 
     defp encode_sam_prompt([_ | _] = points, _orig_w, _orig_h, scale) do
-      if Enum.all?(points, &point?/1) do
+      if ImageVision.Options.list_of?(points, &point?/1) do
         coords_list = Enum.map(points, fn {:point, x, y} -> [x / scale, y / scale] end)
         labels_list = List.duplicate(1, length(points))
         coords = Nx.tensor([coords_list], type: :f32)
@@ -845,7 +856,7 @@ if ImageVision.ortex_configured?() do
       invalid_prompt(prompt)
     end
 
-    defp point?({:point, x, y}) when is_number(x) and is_number(y) do
+    defp point?({:point, x, y}) when is_coordinate(x) and is_coordinate(y) do
       true
     end
 
@@ -876,7 +887,8 @@ if ImageVision.ortex_configured?() do
         has_mask
       }
 
-      with {:ok, {masks, iou_predictions}} <- ImageVision.Onnx.run(decoder, inputs) do
+      with {:ok, {masks, iou_predictions}} <-
+             ImageVision.Onnx.run(decoder, inputs, @decoder_shapes) do
         {:ok,
          {
            Nx.backend_transfer(masks, Nx.default_backend()),

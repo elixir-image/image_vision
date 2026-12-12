@@ -22,9 +22,13 @@
 
 * Requires `image` 1.1.
 
+* Options are checked against their documented type and range, so `min_score: "0.5"` or `opacity: 2` returns `:invalid_argument`. Such values raised, were passed on, or gave an empty result.
+
 ### Fixed
 
 * A Bumblebee-backed call whose serving is not running on any connected node returns `:serving_not_started`, and one that stops during the call `:inference_failed`, instead of exiting. `compose_overlay/3` reports a failed overlay instead of skipping it.
+
+* A model for another task returns `:inference_failed` or `:model_load_failed`, and a cache directory that cannot be written to, or a full disk, `:cache_dir_unavailable`. They raised, or returned the raw tensors as a result.
 
 * An image with an EXIF orientation tag gets correct boxes, masks and overlays; they were scaled to the unrotated image. Classification, embedding, captioning and zero-shot see it the right way up.
 

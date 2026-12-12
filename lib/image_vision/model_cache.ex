@@ -58,8 +58,11 @@ defmodule ImageVision.ModelCache do
   * `{:ok, path}` where `path` is the absolute local path to the file,
     or
 
+  * `{:error, %Image.Error{reason: :invalid_argument}}` if `repo` or
+    `filename` is not a non-empty string, or
+
   * `{:error, %Image.Error{reason: :cache_dir_unavailable}}` if the
-    cache directory cannot be created, or
+    cache directory cannot be created or written to, or
 
   * `{:error, %Image.Error{reason: :download_failed}}` if the download
     fails. The error's `:value` is the URL.
@@ -72,13 +75,17 @@ defmodule ImageVision.ModelCache do
 
   """
   @spec fetch(String.t(), String.t()) :: {:ok, Path.t()} | {:error, Image.Error.t()}
-  def fetch(repo, filename) when is_binary(repo) and is_binary(filename) do
-    target = path(repo, filename)
+  def fetch(repo, filename) do
+    arguments = [repo: repo, filename: filename]
 
-    if File.exists?(target) do
-      {:ok, target}
-    else
-      download(repo, filename, target)
+    with :ok <- ImageVision.Options.validate(arguments, :fetch, repo: :string, filename: :string) do
+      target = path(repo, filename)
+
+      if File.exists?(target) do
+        {:ok, target}
+      else
+        download(repo, filename, target)
+      end
     end
   end
 
@@ -108,7 +115,7 @@ defmodule ImageVision.ModelCache do
 
   """
   @spec fetch!(String.t(), String.t()) :: Path.t()
-  def fetch!(repo, filename) when is_binary(repo) and is_binary(filename) do
+  def fetch!(repo, filename) do
     case fetch(repo, filename) do
       {:ok, path} -> path
       {:error, error} -> raise error
@@ -205,7 +212,8 @@ defmodule ImageVision.ModelCache do
     tmp = "#{target}.#{:erlang.unique_integer([:positive])}.tmp"
 
     with :ok <- make_directory(Path.dirname(target)),
-         :ok <- get(url, tmp),
+         {:ok, device} <- open(tmp),
+         :ok <- get(url, tmp, device),
          :ok <- rename(tmp, target, url) do
       Logger.info("[image_vision] cached #{repo}/#{filename} at #{target}")
       {:ok, target}
@@ -218,32 +226,81 @@ defmodule ImageVision.ModelCache do
         :ok
 
       {:error, posix} ->
-        {:error,
-         Image.Error.exception(
-           reason: :cache_dir_unavailable,
-           operation: :fetch,
-           path: directory,
-           message: "Cannot create the model cache directory #{directory}: #{posix}"
-         )}
+        cache_error("Cannot create the model cache directory #{directory}", directory, posix)
     end
   end
 
-  defp get(url, tmp) do
-    Logger.info("[image_vision] downloading #{url}")
-    result = Req.get(url, into: File.stream!(tmp), redirect: true, receive_timeout: 600_000)
+  # Opening the file before the download finds a directory that cannot
+  # be written to without waiting for the first bytes.
+  defp open(tmp) do
+    case File.open(tmp, [:write, :binary, :raw]) do
+      {:ok, device} ->
+        {:ok, device}
 
-    case result do
-      {:ok, %Req.Response{status: status}} when status in 200..299 ->
-        :ok
-
-      {:ok, %Req.Response{status: status}} ->
-        File.rm(tmp)
-        download_error(url, "status #{status}")
-
-      {:error, exception} ->
-        File.rm(tmp)
-        download_error(url, Exception.message(exception))
+      {:error, posix} ->
+        directory = Path.dirname(tmp)
+        cache_error("Cannot write to the model cache directory #{directory}", directory, posix)
     end
+  end
+
+  defp get(url, tmp, device) do
+    Logger.info("[image_vision] downloading #{url}")
+    write = &write_chunk(&1, &2, device)
+    response = Req.get(url, into: write, redirect: true, receive_timeout: 600_000)
+    result = finish(response, url, tmp)
+    File.close(device)
+
+    with {:error, _error} <- result do
+      File.rm(tmp)
+      result
+    end
+  end
+
+  # Writes to the file by offset. Each response starts at the beginning,
+  # so when Req retries after a dropped connection the new response
+  # overwrites the part the first one wrote.
+  defp write_chunk({:data, data}, {request, %{status: status} = response}, device)
+       when status in 200..299 do
+    offset = Req.Response.get_private(response, :image_vision_offset, 0)
+
+    case :file.pwrite(device, offset, data) do
+      :ok ->
+        offset = offset + byte_size(data)
+        {:cont, {request, Req.Response.put_private(response, :image_vision_offset, offset)}}
+
+      {:error, posix} ->
+        {:halt, {request, Req.Response.put_private(response, :image_vision_error, posix)}}
+    end
+  end
+
+  defp write_chunk({:data, _data}, {request, response}, _device) do
+    {:cont, {request, response}}
+  end
+
+  defp finish({:ok, %Req.Response{status: status} = response}, _url, tmp)
+       when status in 200..299 do
+    case Req.Response.get_private(response, :image_vision_error) do
+      nil -> :ok
+      posix -> cache_error("Cannot write the download to #{tmp}", tmp, posix)
+    end
+  end
+
+  defp finish({:ok, %Req.Response{status: status}}, url, _tmp) do
+    download_error(url, "status #{status}")
+  end
+
+  defp finish({:error, exception}, url, _tmp) do
+    download_error(url, Exception.message(exception))
+  end
+
+  defp cache_error(description, path, posix) do
+    {:error,
+     Image.Error.exception(
+       reason: :cache_dir_unavailable,
+       operation: :fetch,
+       path: path,
+       message: "#{description}: #{:file.format_error(posix)}"
+     )}
   end
 
   defp rename(tmp, target, url) do

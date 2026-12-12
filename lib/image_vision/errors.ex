@@ -63,29 +63,4 @@ defmodule ImageVision.Errors do
   defp reverse_ok(error) do
     error
   end
-
-  @doc false
-  @spec wrap_model_load({:ok, value} | {:error, term()}, term()) ::
-          {:ok, value} | {:error, Image.Error.t()}
-        when value: term()
-  def wrap_model_load({:ok, _value} = result, _repo) do
-    result
-  end
-
-  def wrap_model_load({:error, reason}, repo) do
-    detail =
-      if is_binary(reason) do
-        reason
-      else
-        inspect(reason)
-      end
-
-    {:error,
-     Image.Error.exception(
-       reason: :model_load_failed,
-       operation: :load_model,
-       value: repo,
-       message: "Cannot load the model #{inspect(repo)}: #{detail}"
-     )}
-  end
 end

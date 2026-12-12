@@ -114,6 +114,19 @@ if ImageVision.bumblebee_configured?() do
       autostart: false
     ]
 
+    @captioner_options [
+      model: :repository,
+      featurizer: :repository,
+      tokenizer: :repository,
+      generation_config: :repository,
+      model_options: :keyword,
+      featurizer_options: :keyword,
+      tokenizer_options: :keyword,
+      generation_config_options: :keyword,
+      name: :server_name,
+      batch_size: :batch_size
+    ]
+
     @default_captioner_name @default_captioner[:name]
 
     @doc """
@@ -152,8 +165,9 @@ if ImageVision.bumblebee_configured?() do
 
     * A child spec tuple suitable for `Supervisor.start_link/2`, or
 
-    * `{:error, %Image.Error{reason: :model_load_failed}}` if the
-      model could not be loaded.
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when an option is not valid, and `:model_load_failed` when the
+      model cannot be loaded or is of another type.
 
     ### Example
 
@@ -165,8 +179,14 @@ if ImageVision.bumblebee_configured?() do
     @spec captioner(configuration :: Keyword.t()) ::
             {Nx.Serving, Keyword.t()} | {:error, Image.error()}
     def captioner(configuration \\ Application.get_env(:image_vision, :captioner, [])) do
-      configuration = Keyword.merge(@default_captioner, configuration)
+      with :ok <- ImageVision.Options.validate(configuration, :captioner, @captioner_options) do
+        @default_captioner
+        |> Keyword.merge(configuration)
+        |> captioner_spec()
+      end
+    end
 
+    defp captioner_spec(configuration) do
       with {:ok, model_info} <-
              load(&Bumblebee.load_model/2, configuration, :model, :model_options),
            {:ok, featurizer} <-
@@ -179,27 +199,27 @@ if ImageVision.bumblebee_configured?() do
                configuration,
                :generation_config,
                :generation_config_options
+             ),
+           {:ok, serving} <-
+             ImageVision.BumblebeeModel.serving(
+               fn ->
+                 Bumblebee.Vision.image_to_text(
+                   model_info,
+                   featurizer,
+                   tokenizer,
+                   generation_config,
+                   compile: [batch_size: configuration[:batch_size]],
+                   defn_options: defn_options()
+                 )
+               end,
+               configuration[:model]
              ) do
-        serving =
-          Bumblebee.Vision.image_to_text(
-            model_info,
-            featurizer,
-            tokenizer,
-            generation_config,
-            compile: [batch_size: configuration[:batch_size]],
-            defn_options: defn_options()
-          )
-
         {Nx.Serving, serving: serving, name: configuration[:name], batch_timeout: 100}
       end
     end
 
     defp load(loader, configuration, key, options_key) do
-      repository = configuration[key]
-
-      repository
-      |> loader.(configuration[options_key])
-      |> ImageVision.Errors.wrap_model_load(repository)
+      ImageVision.BumblebeeModel.load(loader, configuration[key], configuration[options_key])
     end
 
     defp defn_options do
@@ -256,10 +276,9 @@ if ImageVision.bumblebee_configured?() do
     def caption(image, options \\ [])
 
     def caption(%Vimage{} = image, options) do
-      backend = Keyword.get(options, :backend, Nx.default_backend())
-      server = Keyword.get(options, :server, @default_captioner_name)
-
-      with {:ok, tensor} <- to_caption_tensor(image, backend),
+      with :ok <- ImageVision.Options.validate(options, :caption, []),
+           {:ok, tensor} <- to_caption_tensor(image, options),
+           server = Keyword.get(options, :server, @default_captioner_name),
            {:ok, %{results: [%{text: text} | _rest]}} <-
              ImageVision.Serving.run(server, tensor, :results, :caption) do
         {:ok, text}
@@ -309,7 +328,9 @@ if ImageVision.bumblebee_configured?() do
       |> ImageVision.Errors.unwrap!()
     end
 
-    defp to_caption_tensor(%Vimage{} = image, backend) do
+    defp to_caption_tensor(%Vimage{} = image, options) do
+      backend = Keyword.get(options, :backend, Nx.default_backend())
+
       with {:ok, image} <- ImageVision.Orientation.upright(image),
            {:ok, flat} <- Image.flatten(image),
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb) do

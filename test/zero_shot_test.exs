@@ -180,5 +180,54 @@ defmodule Image.ZeroShotTest do
                  Image.ZeroShot.classify(image, ["a dog"], template: bad)
       end
     end
+
+    test "a label or template that is not valid text returns :invalid_argument" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+
+      for bad <- [["a dog", <<255, 254>>], ["a dog" | "a cat"]] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.ZeroShot.classify(image, bad)
+
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.ZeroShot.label(image, bad)
+      end
+
+      assert {:error, %Image.Error{reason: :invalid_argument, value: <<255>>}} =
+               Image.ZeroShot.classify(image, ["a dog"], template: <<255>>)
+    end
+
+    test "an invalid :repo or options return :invalid_argument" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+
+      for {options, value} <- [
+            {[repo: nil], nil},
+            {[repo: ""], ""},
+            {[repo: {:hf, "repo"}], {:hf, "repo"}},
+            {nil, nil},
+            {%{repo: "repo"}, %{repo: "repo"}}
+          ] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^value}} =
+                 Image.ZeroShot.classify(image, ["a dog"], options)
+
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^value}} =
+                 Image.ZeroShot.similarity(image, image, options)
+      end
+    end
+  end
+
+  describe "a model that is not CLIP" do
+    @describetag :ml
+
+    test "returns :model_load_failed" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+
+      for repo <- ["facebook/convnext-tiny-224", "Salesforce/blip-image-captioning-base"] do
+        assert {:error, %Image.Error{reason: :model_load_failed}} =
+                 Image.ZeroShot.classify(image, ["a dog"], repo: repo)
+
+        assert {:error, %Image.Error{reason: :model_load_failed}} =
+                 Image.ZeroShot.similarity(image, image, repo: repo)
+      end
+    end
   end
 end

@@ -160,7 +160,7 @@ defmodule Image.SegmentationTest do
       scores = Enum.map(results, & &1.score)
       assert scores == Enum.sort(scores, :desc)
 
-      assert {:ok, []} = Image.Segmentation.segment(image, multimask: true, min_score: 1.1)
+      assert {:ok, []} = Image.Segmentation.segment(image, multimask: true, min_score: 1.0)
     end
   end
 
@@ -284,7 +284,18 @@ defmodule Image.SegmentationTest do
     test "an invalid prompt returns :invalid_argument" do
       image = open_image(hd(@corpus))
 
-      for bad <- [nil, "", {:point, "1", 2}, {:box, 0, 0, 1}, [], [{:point, 1, 2}, :x], :centre] do
+      for bad <- [
+            nil,
+            "",
+            :centre,
+            {:point, "1", 2},
+            {:point, Integer.pow(10, 400), 2},
+            {:box, 0, 0, 1},
+            {:box, 0, 0, 1.0e300, 1},
+            [],
+            [{:point, 1, 2}, :x],
+            [{:point, 1, 2} | {:point, 3, 4}]
+          ] do
         assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
                  Image.Segmentation.segment(image, prompt: bad)
       end
@@ -302,6 +313,58 @@ defmodule Image.SegmentationTest do
         assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
                  Image.Segmentation.compose_overlay(image, [], alpha: bad)
       end
+    end
+
+    test "an invalid option returns :invalid_argument" do
+      image = open_image(hd(@corpus))
+
+      for option <- [:repo, :encoder_file, :decoder_file], bad <- [nil, "", :repo, <<255>>] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Segmentation.segment(image, [{option, bad}])
+      end
+
+      for option <- [:repo, :model_file], bad <- [nil, "", :repo, <<255>>] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Segmentation.segment_panoptic(image, [{option, bad}])
+      end
+
+      for bad <- [nil, "a", -0.1, 1.5] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Segmentation.segment(image, multimask: true, min_score: bad)
+
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Segmentation.segment_panoptic(image, min_score: bad)
+      end
+    end
+
+    test "options that are not a keyword list return :invalid_argument" do
+      image = open_image(hd(@corpus))
+
+      for bad <- [nil, "options", %{repo: "repo"}, [{"repo", "repo"}]] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Segmentation.segment(image, bad)
+
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Segmentation.segment_panoptic(image, bad)
+
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Segmentation.compose_overlay(image, [], bad)
+      end
+    end
+  end
+
+  describe "a model for another task" do
+    @describetag :ml
+
+    test "segment/2 returns :inference_failed" do
+      image = open_image(hd(@corpus))
+
+      assert {:error, %Image.Error{reason: :inference_failed}} =
+               Image.Segmentation.segment(image,
+                 repo: "onnx-community/BiRefNet_lite-ONNX",
+                 encoder_file: "onnx/model.onnx",
+                 decoder_file: "onnx/model.onnx"
+               )
     end
   end
 

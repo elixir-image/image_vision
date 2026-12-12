@@ -66,6 +66,11 @@ if ImageVision.ortex_configured?() do
     @imagenet_mean [0.485, 0.456, 0.406]
     @imagenet_std [0.229, 0.224, 0.225]
 
+    @mask_options [repo: :string, model_file: :string]
+
+    # One confidence per pixel.
+    @output_shapes [{1, 1, @input_size, @input_size}]
+
     @doc """
     Removes the background from an image.
 
@@ -186,9 +191,11 @@ if ImageVision.ortex_configured?() do
       confidently foreground, or
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
-      when `image` is not an image, `:download_failed` or
+      when `image` is not an image or an option is not valid,
+      `:download_failed`, `:cache_dir_unavailable` or
       `:model_load_failed` when the model cannot be fetched or loaded,
-      and `:inference_failed` when the model fails to run.
+      and `:inference_failed` when the model fails to run or is not a
+      background removal model.
 
     ### Example
 
@@ -202,21 +209,27 @@ if ImageVision.ortex_configured?() do
     def mask(image, options \\ [])
 
     def mask(%Vimage{} = image, options) do
+      with :ok <- ImageVision.Options.validate(options, :mask, @mask_options) do
+        mask_valid(image, options)
+      end
+    end
+
+    def mask(image, _options) do
+      ImageVision.Errors.invalid_image(image, :mask)
+    end
+
+    defp mask_valid(image, options) do
       repo = Keyword.get(options, :repo, @default_repo)
       model_file = Keyword.get(options, :model_file, @default_model_file)
 
       with {:ok, image} <- ImageVision.Orientation.upright(image),
            {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, model_file),
            {:ok, tensor} <- preprocess(image),
-           {:ok, {logits}} <- ImageVision.Onnx.run(model, tensor) do
+           {:ok, {logits}} <- ImageVision.Onnx.run(model, tensor, @output_shapes) do
         logits
         |> Nx.backend_transfer(Nx.default_backend())
         |> postprocess(Image.width(image), Image.height(image))
       end
-    end
-
-    def mask(image, _options) do
-      ImageVision.Errors.invalid_image(image, :mask)
     end
 
     @doc """

@@ -60,6 +60,8 @@ if ImageVision.ortex_configured?() do
 
     """
 
+    import ImageVision.Options, only: [is_coordinate: 1, is_unit_interval: 1]
+
     alias Vix.Vips.Image, as: Vimage
 
     @default_repo "onnx-community/rtdetr_r50vd"
@@ -68,6 +70,17 @@ if ImageVision.ortex_configured?() do
     @input_size 640
     @num_classes 80
     @default_min_score 0.5
+
+    # A score per class and a box for each query.
+    @output_shapes [{1, nil, @num_classes}, {1, nil, 4}]
+
+    @detect_options [repo: :string, filename: :string, min_score: :unit_interval]
+    @draw_options [
+      opacity: :unit_interval,
+      stroke_width: :size,
+      font_size: :size,
+      palette: :colours
+    ]
 
     # 10-colour high-contrast palette for `draw_bbox_with_labels/3`.
     @default_palette ~w(
@@ -138,9 +151,11 @@ if ImageVision.ortex_configured?() do
       `t:detection/0` maps sorted by descending `:score`, or
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
-      when `image` is not an image, `:download_failed` or
+      when `image` is not an image or an option is not valid,
+      `:download_failed`, `:cache_dir_unavailable` or
       `:model_load_failed` when the model cannot be fetched or loaded,
-      and `:inference_failed` when the model fails to run.
+      and `:inference_failed` when the model fails to run or is not an
+      object detection model.
 
     ### Example
 
@@ -154,6 +169,16 @@ if ImageVision.ortex_configured?() do
     def detect(image, options \\ [])
 
     def detect(%Vimage{} = image, options) do
+      with :ok <- ImageVision.Options.validate(options, :detect, @detect_options) do
+        detect_valid(image, options)
+      end
+    end
+
+    def detect(image, _options) do
+      ImageVision.Errors.invalid_image(image, :detect)
+    end
+
+    defp detect_valid(image, options) do
       min_score = Keyword.get(options, :min_score, @default_min_score)
       repo = Keyword.get(options, :repo, @default_repo)
       filename = Keyword.get(options, :filename, @default_filename)
@@ -161,7 +186,8 @@ if ImageVision.ortex_configured?() do
       with {:ok, image} <- ImageVision.Orientation.upright(image),
            {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, filename),
            {:ok, {batch, scale_x, scale_y}} <- preprocess(image),
-           {:ok, {logits, pred_boxes}} <- ImageVision.Onnx.run(model, batch) do
+           {:ok, {logits, pred_boxes}} <-
+             ImageVision.Onnx.run(model, batch, @output_shapes) do
         detections =
           postprocess(logits, pred_boxes, scale_x, scale_y,
             original_width: Image.width(image),
@@ -171,10 +197,6 @@ if ImageVision.ortex_configured?() do
 
         {:ok, detections}
       end
-    end
-
-    def detect(image, _options) do
-      ImageVision.Errors.invalid_image(image, :detect)
     end
 
     @doc """
@@ -251,7 +273,7 @@ if ImageVision.ortex_configured?() do
 
     * `{:error, %Image.Error{reason: :invalid_argument}}` when
       `detections` is not a list of `t:detection/0` maps, `image` is not
-      an image, or `:palette` is not a non-empty list.
+      an image, or an option is not valid.
 
     ### Example
 
@@ -266,35 +288,18 @@ if ImageVision.ortex_configured?() do
             {:ok, Vimage.t()} | {:error, Image.Error.t()}
     def draw_bbox_with_labels(detections, image, options \\ [])
 
-    def draw_bbox_with_labels(detections, %Vimage{} = image, options) when is_list(detections) do
-      palette = Keyword.get(options, :palette, @default_palette)
-
-      cond do
-        not Enum.all?(detections, &detection?/1) ->
+    def draw_bbox_with_labels(detections, %Vimage{} = image, options) do
+      with :ok <- ImageVision.Options.validate(options, :draw_bbox_with_labels, @draw_options) do
+        if ImageVision.Options.list_of?(detections, &detection?/1) do
+          draw_valid_boxes(detections, image, options)
+        else
           ImageVision.Errors.invalid_argument(
             detections,
             :draw_bbox_with_labels,
             "a list of detection maps"
           )
-
-        not match?([_ | _], palette) ->
-          ImageVision.Errors.invalid_argument(
-            palette,
-            :draw_bbox_with_labels,
-            "a non-empty list of colours for :palette"
-          )
-
-        true ->
-          draw_valid_boxes(detections, image, palette, options)
+        end
       end
-    end
-
-    def draw_bbox_with_labels(detections, %Vimage{}, _options) do
-      ImageVision.Errors.invalid_argument(
-        detections,
-        :draw_bbox_with_labels,
-        "a list of detection maps"
-      )
     end
 
     def draw_bbox_with_labels(_detections, image, _options) do
@@ -346,16 +351,17 @@ if ImageVision.ortex_configured?() do
     end
 
     defp detection?(%{label: label, score: score, box: {x, y, w, h}})
-         when is_binary(label) and is_number(score) and is_number(x) and is_number(y) and
-                is_number(w) and is_number(h) do
-      true
+         when is_unit_interval(score) and is_coordinate(x) and is_coordinate(y) and
+                is_coordinate(w) and is_coordinate(h) do
+      ImageVision.Options.text?(label)
     end
 
     defp detection?(_other) do
       false
     end
 
-    defp draw_valid_boxes(detections, image, palette, options) do
+    defp draw_valid_boxes(detections, image, options) do
+      palette = Keyword.get(options, :palette, @default_palette)
       opacity = Keyword.get(options, :opacity, 0.85)
       stroke_width = Keyword.get(options, :stroke_width, 2)
       font_size = Keyword.get(options, :font_size, 13)
@@ -373,7 +379,7 @@ if ImageVision.ortex_configured?() do
       boxes_svg =
         Enum.map_join(detections, fn %{label: label, score: score, box: {x, y, w, h}} ->
           color = Map.fetch!(label_colors, label)
-          text = "#{label} #{Float.round(score * 100, 1)}%"
+          text = "#{label} #{Float.round(score * 100.0, 1)}%"
           label_y = max(0, y - label_height)
           label_w = round(String.length(text) * font_size * 0.55) + 8
 

@@ -358,6 +358,103 @@ defmodule Image.FaceDetectionTest do
                  Image.FaceDetection.draw_boxes(bad, image)
       end
     end
+
+    test "an invalid option of detect/2 returns :invalid_argument from every function" do
+      image = Image.open!(@no_face_image)
+
+      invalid = [
+        repo: nil,
+        repo: "",
+        model_file: nil,
+        model_file: :model,
+        min_score: nil,
+        min_score: "x",
+        min_score: 1.5,
+        nms_iou: nil,
+        nms_iou: -1
+      ]
+
+      for {_option, value} = bad <- invalid,
+          function <- [:detect, :boxes, :crop_largest] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^value}} =
+                 apply(Image.FaceDetection, function, [image, [bad]])
+      end
+    end
+
+    test "options that are not a keyword list return :invalid_argument" do
+      image = Image.open!(@no_face_image)
+
+      for bad <- [nil, "options", %{min_score: 0.5}, [{"min_score", 0.5}]] do
+        for function <- [:detect, :boxes, :crop_largest] do
+          assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                   apply(Image.FaceDetection, function, [image, bad])
+        end
+
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.FaceDetection.draw_boxes([], image, bad)
+      end
+    end
+
+    test "an invalid drawing option returns :invalid_argument" do
+      image = Image.open!(@no_face_image)
+      faces = [%{box: {10, 10, 50, 50}, score: 0.5, landmarks: [{20, 20}]}]
+
+      for option <- [:font_size, :stroke_width, :landmark_radius],
+          bad <- [nil, "13", {1}, -1, 1.0e308] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.FaceDetection.draw_boxes(faces, image, [{option, bad}])
+      end
+
+      for bad <- [nil, [255, 0, 0], "<b>", ""] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.FaceDetection.draw_boxes(faces, image, color: bad)
+      end
+    end
+
+    test "a face with an invalid score, box or landmark returns :invalid_argument" do
+      image = Image.open!(@no_face_image)
+      face = %{box: {10, 10, 50, 50}, score: 0.5, landmarks: [{20, 20}]}
+
+      for bad <- [
+            [%{face | score: 1.0e308}],
+            [%{face | box: {Integer.pow(10, 400), 10, 50, 50}}],
+            [%{face | landmarks: [:eye]}],
+            [%{face | landmarks: [{1, 2, 3}]}],
+            [%{face | landmarks: [{1, 2} | {3, 4}]}],
+            [face | :rest]
+          ] do
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.FaceDetection.draw_boxes(bad, image)
+      end
+    end
+  end
+
+  describe "draw_boxes/3 with an integer score" do
+    test "draws the same as with a float" do
+      image = Image.open!(@no_face_image)
+
+      [from_integer, from_float] =
+        for score <- [1, 1.0] do
+          faces = [%{box: {10, 10, 50, 50}, score: score, landmarks: [{20, 20}]}]
+          OrientedImages.pixels(Image.FaceDetection.draw_boxes!(faces, image))
+        end
+
+      assert from_integer == from_float
+    end
+  end
+
+  describe "detect/2 with a model for another task" do
+    @describetag :ml
+
+    test "returns :inference_failed" do
+      image = Image.open!(@no_face_image)
+
+      assert {:error, %Image.Error{reason: :inference_failed}} =
+               Image.FaceDetection.detect(image,
+                 repo: "onnx-community/rtdetr_r50vd",
+                 model_file: "onnx/model.onnx"
+               )
+    end
   end
 
   defp place_face(face, canvas_width, canvas_height, x, y) do

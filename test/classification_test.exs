@@ -95,6 +95,13 @@ defmodule Image.ClassificationTest do
       end
     end
   end
+
+  describe "classifier/1 with a model for another task" do
+    test "returns :model_load_failed" do
+      assert {:error, %Image.Error{reason: :model_load_failed}} =
+               Image.Classification.classifier(model: {:hf, "facebook/dinov2-base"})
+    end
+  end
 end
 
 defmodule Image.ClassificationInputTest do
@@ -141,5 +148,48 @@ defmodule Image.ClassificationInputTest do
 
     assert {:error, %Image.Error{reason: :invalid_argument}} =
              Image.Classification.classify(image, server: "Server")
+  end
+
+  test "options that are not a keyword list return :invalid_argument" do
+    image = Image.open!(@image)
+
+    for function <- [:classify, :labels, :embed],
+        bad <- [nil, "options", %{server: :server}, [{"server", 1}]] do
+      assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+               apply(Image.Classification, function, [image, bad])
+    end
+  end
+
+  test "an invalid serving configuration returns :invalid_argument" do
+    invalid = [
+      model: nil,
+      model: "facebook/convnext-tiny-224",
+      model: {:hf, nil},
+      model: {:hf, "owner/model", :main},
+      featurizer: nil,
+      model_options: nil,
+      featurizer_options: "options",
+      batch_size: 0,
+      batch_size: "1",
+      name: nil,
+      name: "Server"
+    ]
+
+    for function <- [:classifier, :embedder] do
+      for {_option, value} = bad <- invalid do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^value}} =
+                 apply(Image.Classification, function, [[bad]])
+      end
+
+      assert {:error, %Image.Error{reason: :invalid_argument, value: nil}} =
+               apply(Image.Classification, function, [nil])
+    end
+  end
+
+  test "a model that cannot be loaded returns :model_load_failed" do
+    for function <- [:classifier, :embedder] do
+      assert {:error, %Image.Error{reason: :model_load_failed}} =
+               apply(Image.Classification, function, [[model: {:local, "/no/such/directory"}]])
+    end
   end
 end

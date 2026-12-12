@@ -208,5 +208,95 @@ defmodule Image.DetectionTest do
       assert {:error, %Image.Error{reason: :invalid_argument, value: []}} =
                Image.Detection.draw_bbox_with_labels([], image, palette: [])
     end
+
+    test "an invalid option of detect/2 returns :invalid_argument" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+
+      for option <- [:repo, :filename], bad <- [nil, "", :repo, 42, <<255>>] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Detection.detect(image, [{option, bad}])
+      end
+
+      for bad <- [nil, "0.5", -0.1, 1.5] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Detection.detect(image, min_score: bad)
+      end
+    end
+
+    test "options that are not a keyword list return :invalid_argument" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+
+      for bad <- [nil, "options", %{min_score: 0.5}, [{"min_score", 0.5}]] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Detection.detect(image, bad)
+
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Detection.draw_bbox_with_labels([], image, bad)
+      end
+    end
+
+    test "an invalid drawing option returns :invalid_argument" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+      detections = [%{label: "cat", score: 0.5, box: {1, 1, 50, 50}}]
+
+      for option <- [:font_size, :stroke_width], bad <- [nil, "13", {1}, -1, 1.0e308] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Detection.draw_bbox_with_labels(detections, image, [{option, bad}])
+      end
+
+      for bad <- [nil, "0.5", {1}, 2] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Detection.draw_bbox_with_labels(detections, image, opacity: bad)
+      end
+
+      for bad <- [[nil], [[255, 0, 0]], ["<b>"], ["red" | "blue"]] do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+                 Image.Detection.draw_bbox_with_labels(detections, image, palette: bad)
+      end
+    end
+
+    test "a detection with a score or box out of range returns :invalid_argument" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+      detection = %{label: "cat", score: 0.5, box: {1, 1, 50, 50}}
+
+      for bad <- [
+            [%{detection | score: 1.0e308}],
+            [%{detection | score: 95}],
+            [%{detection | box: {Integer.pow(10, 400), 1, 50, 50}}],
+            [%{detection | label: <<255>>}],
+            [detection | :rest]
+          ] do
+        assert {:error, %Image.Error{reason: :invalid_argument}} =
+                 Image.Detection.draw_bbox_with_labels(bad, image)
+      end
+    end
+  end
+
+  describe "draw_bbox_with_labels/3 with an integer score" do
+    test "draws the same as with a float" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+
+      [from_integer, from_float] =
+        for score <- [1, 1.0] do
+          detections = [%{label: "cat", score: score, box: {1, 1, 50, 50}}]
+          OrientedImages.pixels(Image.Detection.draw_bbox_with_labels!(detections, image))
+        end
+
+      assert from_integer == from_float
+    end
+  end
+
+  describe "detect/2 with a model for another task" do
+    @describetag :ml
+
+    test "returns :inference_failed" do
+      image = Image.open!(Path.join(@images, "cat.png"))
+
+      assert {:error, %Image.Error{reason: :inference_failed}} =
+               Image.Detection.detect(image,
+                 repo: "opencv/face_detection_yunet",
+                 filename: "face_detection_yunet_2023mar.onnx"
+               )
+    end
   end
 end

@@ -59,6 +59,13 @@ defmodule Image.CaptioningTest do
       end
     end
   end
+
+  describe "captioner/1 with a model for another task" do
+    test "returns :model_load_failed" do
+      assert {:error, %Image.Error{reason: :model_load_failed}} =
+               Image.Captioning.captioner(model: {:hf, "facebook/dinov2-base"})
+    end
+  end
 end
 
 defmodule Image.CaptioningInputTest do
@@ -83,5 +90,49 @@ defmodule Image.CaptioningInputTest do
              Image.Captioning.caption(image, server: :no_such_serving)
 
     assert_raise Image.Error, fn -> Image.Captioning.caption!(image, server: :no_such_serving) end
+  end
+
+  test "options that are not a keyword list return :invalid_argument" do
+    image = Image.open!(@image)
+
+    for function <- [:caption], bad <- [nil, "options", %{server: :server}, [{"server", 1}]] do
+      assert {:error, %Image.Error{reason: :invalid_argument, value: ^bad}} =
+               apply(Image.Captioning, function, [image, bad])
+    end
+  end
+
+  test "an invalid serving configuration returns :invalid_argument" do
+    invalid = [
+      model: nil,
+      model: "Salesforce/blip-image-captioning-base",
+      model: {:hf, nil},
+      model: {:hf, "owner/model", :main},
+      featurizer: nil,
+      tokenizer: 42,
+      generation_config: {:hf, ""},
+      model_options: nil,
+      featurizer_options: "options",
+      batch_size: 0,
+      batch_size: "1",
+      name: nil,
+      name: "Server"
+    ]
+
+    for function <- [:captioner] do
+      for {_option, value} = bad <- invalid do
+        assert {:error, %Image.Error{reason: :invalid_argument, value: ^value}} =
+                 apply(Image.Captioning, function, [[bad]])
+      end
+
+      assert {:error, %Image.Error{reason: :invalid_argument, value: nil}} =
+               apply(Image.Captioning, function, [nil])
+    end
+  end
+
+  test "a model that cannot be loaded returns :model_load_failed" do
+    for function <- [:captioner] do
+      assert {:error, %Image.Error{reason: :model_load_failed}} =
+               apply(Image.Captioning, function, [[model: {:local, "/no/such/directory"}]])
+    end
   end
 end

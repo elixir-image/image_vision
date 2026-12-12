@@ -78,6 +78,8 @@ if ImageVision.ortex_configured?() do
 
     """
 
+    import ImageVision.Options, only: [is_coordinate: 1, is_unit_interval: 1]
+
     alias Vix.Vips.Image, as: Vimage
 
     @default_repo "opencv/face_detection_yunet"
@@ -89,6 +91,36 @@ if ImageVision.ortex_configured?() do
     @input_size 640
     @default_min_score 0.6
     @default_nms_iou 0.3
+
+    # The `cls`, `obj`, `bbox` and `kps` outputs, each at strides 8, 16
+    # and 32, with a row for every cell of the stride's grid.
+    @output_shapes [
+      {1, 6400, 1},
+      {1, 1600, 1},
+      {1, 400, 1},
+      {1, 6400, 1},
+      {1, 1600, 1},
+      {1, 400, 1},
+      {1, 6400, 4},
+      {1, 1600, 4},
+      {1, 400, 4},
+      {1, 6400, 10},
+      {1, 1600, 10},
+      {1, 400, 10}
+    ]
+
+    @detect_options [
+      repo: :string,
+      model_file: :string,
+      min_score: :unit_interval,
+      nms_iou: :unit_interval
+    ]
+    @draw_options [
+      color: :colour,
+      stroke_width: :size,
+      landmark_radius: :size,
+      font_size: :size
+    ]
 
     # An image whose long side is more than this multiple of its
     # short side is also searched in square tiles (see `regions/2`).
@@ -143,8 +175,8 @@ if ImageVision.ortex_configured?() do
       `[0.0, 1.0]`, that a detection must meet to be returned.
       The default is `#{@default_min_score}`.
 
-    * `:nms_iou` is the IoU threshold for non-maximum
-      suppression. Detections that overlap more than this
+    * `:nms_iou` is the IoU threshold, a float in `[0.0, 1.0]`,
+      for non-maximum suppression. Detections that overlap more than this
       threshold are collapsed. Lower values keep fewer
       overlapping faces. The default is `#{@default_nms_iou}`.
 
@@ -161,9 +193,11 @@ if ImageVision.ortex_configured?() do
       or
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
-      when `image` is not an image, `:download_failed` or
+      when `image` is not an image or an option is not valid,
+      `:download_failed`, `:cache_dir_unavailable` or
       `:model_load_failed` when the model cannot be fetched or loaded,
-      and `:inference_failed` when the model fails to run.
+      and `:inference_failed` when the model fails to run or is not a
+      YuNet face detection model.
 
     ### Example
 
@@ -178,6 +212,16 @@ if ImageVision.ortex_configured?() do
     def detect(image, options \\ [])
 
     def detect(%Vimage{} = image, options) do
+      with :ok <- ImageVision.Options.validate(options, :detect, @detect_options) do
+        detect_valid(image, options)
+      end
+    end
+
+    def detect(image, _options) do
+      ImageVision.Errors.invalid_image(image, :detect)
+    end
+
+    defp detect_valid(image, options) do
       min_score = Keyword.get(options, :min_score, @default_min_score)
       nms_iou = Keyword.get(options, :nms_iou, @default_nms_iou)
       repo = Keyword.get(options, :repo, @default_repo)
@@ -194,10 +238,6 @@ if ImageVision.ortex_configured?() do
 
         {:ok, faces}
       end
-    end
-
-    def detect(image, _options) do
-      ImageVision.Errors.invalid_image(image, :detect)
     end
 
     @doc """
@@ -322,7 +362,7 @@ if ImageVision.ortex_configured?() do
     * The options of `detect/2` (`:min_score`, `:nms_iou`, `:repo`
       and `:model_file`), which choose the face to crop to.
 
-    * `:padding` is a float in `[0.0, 5.0]` controlling how
+    * `:padding` is a non-negative float controlling how
       much room is kept around the face. `0.0` is a tight crop
       to the bounding box; `0.5` adds 50% on each side; `1.0`
       doubles the bounding box. Default `0.5` — matches the
@@ -351,27 +391,16 @@ if ImageVision.ortex_configured?() do
     def crop_largest(image, options \\ [])
 
     def crop_largest(%Vimage{} = image, options) do
-      padding = Keyword.get(options, :padding, 0.5)
-      crop_largest(image, padding, options)
-    end
-
-    def crop_largest(image, _options) do
-      ImageVision.Errors.invalid_image(image, :crop_largest)
-    end
-
-    defp crop_largest(image, padding, options) when is_number(padding) and padding >= 0 do
-      with {:ok, image} <- ImageVision.Orientation.upright(image),
+      with :ok <- ImageVision.Options.validate(options, :crop_largest, padding: :size),
+           {:ok, image} <- ImageVision.Orientation.upright(image),
            {:ok, faces} <- detect(image, options) do
+        padding = Keyword.get(options, :padding, 0.5)
         crop_to_face(image, largest_face(faces), padding)
       end
     end
 
-    defp crop_largest(_image, padding, _options) do
-      ImageVision.Errors.invalid_argument(
-        padding,
-        :crop_largest,
-        "a non-negative number for :padding"
-      )
+    def crop_largest(image, _options) do
+      ImageVision.Errors.invalid_image(image, :crop_largest)
     end
 
     @doc """
@@ -480,8 +509,8 @@ if ImageVision.ortex_configured?() do
     * `{:ok, annotated_image}`, or
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
-      when `detections` is not a list of `t:face/0` maps or `image` is
-      not an image.
+      when `detections` is not a list of `t:face/0` maps, `image` is
+      not an image, or an option is not valid.
 
     ### Example
 
@@ -494,16 +523,14 @@ if ImageVision.ortex_configured?() do
             {:ok, Vimage.t()} | {:error, Image.Error.t()}
     def draw_boxes(detections, image, options \\ [])
 
-    def draw_boxes(detections, %Vimage{} = image, options) when is_list(detections) do
-      if Enum.all?(detections, &face?/1) do
-        draw_valid_boxes(detections, image, options)
-      else
-        ImageVision.Errors.invalid_argument(detections, :draw_boxes, "a list of face maps")
+    def draw_boxes(detections, %Vimage{} = image, options) do
+      with :ok <- ImageVision.Options.validate(options, :draw_boxes, @draw_options) do
+        if ImageVision.Options.list_of?(detections, &face?/1) do
+          draw_valid_boxes(detections, image, options)
+        else
+          ImageVision.Errors.invalid_argument(detections, :draw_boxes, "a list of face maps")
+        end
       end
-    end
-
-    def draw_boxes(detections, %Vimage{}, _options) do
-      ImageVision.Errors.invalid_argument(detections, :draw_boxes, "a list of face maps")
     end
 
     def draw_boxes(_detections, image, _options) do
@@ -553,12 +580,20 @@ if ImageVision.ortex_configured?() do
     end
 
     defp face?(%{box: {x, y, w, h}, score: score, landmarks: marks})
-         when is_number(x) and is_number(y) and is_number(w) and is_number(h) and
-                is_number(score) and is_list(marks) do
-      true
+         when is_coordinate(x) and is_coordinate(y) and is_coordinate(w) and is_coordinate(h) and
+                is_unit_interval(score) do
+      ImageVision.Options.list_of?(marks, &landmark?/1)
     end
 
     defp face?(_other) do
+      false
+    end
+
+    defp landmark?({x, y}) when is_coordinate(x) and is_coordinate(y) do
+      true
+    end
+
+    defp landmark?(_other) do
       false
     end
 
@@ -574,7 +609,7 @@ if ImageVision.ortex_configured?() do
 
       svg_body =
         Enum.map_join(detections, fn %{box: {x, y, w, h}, score: score, landmarks: marks} ->
-          text = "#{Float.round(score * 100, 1)}%"
+          text = "#{Float.round(score * 100.0, 1)}%"
           label_y = max(0, y - label_height)
           label_w = round(String.length(text) * font_size * 0.55) + 8
 
@@ -713,7 +748,7 @@ if ImageVision.ortex_configured?() do
     defp detect_region(model, image, region, min_score) do
       with {:ok, view} <- crop_region(image, region),
            {:ok, {tensor, scale_x, scale_y}} <- preprocess(view),
-           {:ok, outputs} <- ImageVision.Onnx.run(model, tensor) do
+           {:ok, outputs} <- ImageVision.Onnx.run(model, tensor, @output_shapes) do
         faces =
           outputs
           |> postprocess(scale_x, scale_y,

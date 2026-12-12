@@ -26,19 +26,73 @@ if ImageVision.ortex_configured?() do
          )}
     end
 
+    # `shapes` lists the shape of each output the caller reads, with
+    # `nil` for a dimension of any size. A model for another task
+    # returns other outputs.
     @doc false
-    @spec run(model(), Nx.Tensor.t() | tuple()) ::
+    @spec run(model(), Nx.Tensor.t() | tuple(), [tuple()]) ::
             {:ok, tuple()} | {:error, Image.Error.t()}
-    def run(model, inputs) do
+    def run(model, inputs, shapes) do
+      with {:ok, outputs} <- run_model(model, inputs) do
+        output_shapes =
+          outputs
+          |> Tuple.to_list()
+          |> Enum.map(&Nx.shape/1)
+
+        if shapes_match?(output_shapes, shapes) do
+          {:ok, outputs}
+        else
+          inference_failed(
+            "the model returned #{inspect(output_shapes)} where #{inspect(shapes)} was " <>
+              "expected, so it is a model for another task"
+          )
+        end
+      end
+    end
+
+    defp run_model(model, inputs) do
       {:ok, Ortex.run(model, inputs)}
     rescue
       exception in RuntimeError ->
-        {:error,
-         Image.Error.exception(
-           reason: :inference_failed,
-           operation: :run_model,
-           message: "ONNX inference failed: #{Exception.message(exception)}"
-         )}
+        inference_failed(Exception.message(exception))
+    end
+
+    defp inference_failed(detail) do
+      {:error,
+       Image.Error.exception(
+         reason: :inference_failed,
+         operation: :run_model,
+         message: "ONNX inference failed: #{detail}"
+       )}
+    end
+
+    defp shapes_match?([], []) do
+      true
+    end
+
+    defp shapes_match?([output | outputs], [expected | rest]) do
+      shape_match?(Tuple.to_list(output), Tuple.to_list(expected)) and
+        shapes_match?(outputs, rest)
+    end
+
+    defp shapes_match?(_outputs, _expected) do
+      false
+    end
+
+    defp shape_match?([], []) do
+      true
+    end
+
+    defp shape_match?([_size | sizes], [nil | rest]) do
+      shape_match?(sizes, rest)
+    end
+
+    defp shape_match?([size | sizes], [size | rest]) do
+      shape_match?(sizes, rest)
+    end
+
+    defp shape_match?(_sizes, _expected) do
+      false
     end
 
     @doc false

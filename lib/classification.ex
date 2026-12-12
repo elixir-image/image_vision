@@ -127,6 +127,15 @@ if ImageVision.bumblebee_configured?() do
       autostart: false
     ]
 
+    @serving_options [
+      model: :repository,
+      featurizer: :repository,
+      model_options: :keyword,
+      featurizer_options: :keyword,
+      name: :server_name,
+      batch_size: :batch_size
+    ]
+
     @default_classifier_name @default_classifier[:name]
     @default_embedder_name @default_embedder[:name]
 
@@ -163,8 +172,9 @@ if ImageVision.bumblebee_configured?() do
 
     * A child spec tuple suitable for `Supervisor.start_link/2`, or
 
-    * `{:error, %Image.Error{reason: :model_load_failed}}` if the
-      model could not be loaded.
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when an option is not valid, and `:model_load_failed` when the
+      model cannot be loaded or is of another type.
 
     ### Example
 
@@ -176,22 +186,10 @@ if ImageVision.bumblebee_configured?() do
     @spec classifier(configuration :: Keyword.t()) ::
             {Nx.Serving, Keyword.t()} | {:error, Image.error()}
     def classifier(configuration \\ Application.get_env(:image_vision, :classifier, [])) do
-      configuration = Keyword.merge(@default_classifier, configuration)
-
-      model = Keyword.fetch!(configuration, :model)
-      model_options = Keyword.fetch!(configuration, :model_options)
-
-      featurizer = Keyword.fetch!(configuration, :featurizer)
-      featurizer_options = Keyword.fetch!(configuration, :featurizer_options)
-
-      batch_size = Keyword.fetch!(configuration, :batch_size)
-
-      case serving(model, model_options, featurizer, featurizer_options, batch_size) do
-        {:ok, serving} ->
-          {Nx.Serving, serving: serving, name: configuration[:name], batch_timeout: 100}
-
-        {:error, error} ->
-          {:error, error}
+      with :ok <- ImageVision.Options.validate(configuration, :classifier, @serving_options) do
+        @default_classifier
+        |> Keyword.merge(configuration)
+        |> serving_spec(&Bumblebee.Vision.image_classification/3)
       end
     end
 
@@ -230,8 +228,9 @@ if ImageVision.bumblebee_configured?() do
 
     * A child spec tuple suitable for `Supervisor.start_link/2`, or
 
-    * `{:error, %Image.Error{reason: :model_load_failed}}` if the
-      model could not be loaded.
+    * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
+      when an option is not valid, and `:model_load_failed` when the
+      model cannot be loaded.
 
     ### Example
 
@@ -243,63 +242,41 @@ if ImageVision.bumblebee_configured?() do
     @spec embedder(configuration :: Keyword.t()) ::
             {Nx.Serving, Keyword.t()} | {:error, Image.error()}
     def embedder(configuration \\ Application.get_env(:image_vision, :embedder, [])) do
-      configuration = Keyword.merge(@default_embedder, configuration)
-
-      model = Keyword.fetch!(configuration, :model)
-      model_options = Keyword.fetch!(configuration, :model_options)
-
-      featurizer = Keyword.fetch!(configuration, :featurizer)
-      featurizer_options = Keyword.fetch!(configuration, :featurizer_options)
-
-      batch_size = Keyword.fetch!(configuration, :batch_size)
-
-      case embedding_serving(model, model_options, featurizer, featurizer_options, batch_size) do
-        {:ok, serving} ->
-          {Nx.Serving, serving: serving, name: configuration[:name], batch_timeout: 100}
-
-        {:error, error} ->
-          {:error, error}
+      with :ok <- ImageVision.Options.validate(configuration, :embedder, @serving_options) do
+        @default_embedder
+        |> Keyword.merge(configuration)
+        |> serving_spec(&Bumblebee.Vision.image_embedding/3)
       end
     end
 
-    @doc false
-    def serving(model, model_options, featurizer, featurizer_options, batch_size) do
-      with {:ok, model_info} <- load_model(model, model_options),
-           {:ok, featurizer} <- load_featurizer(featurizer, featurizer_options) do
-        serving =
-          Bumblebee.Vision.image_classification(model_info, featurizer,
-            compile: [batch_size: batch_size],
-            defn_options: defn_options()
-          )
+    defp serving_spec(configuration, builder) do
+      model = configuration[:model]
+      featurizer = configuration[:featurizer]
 
-        {:ok, serving}
+      serving_options = [
+        compile: [batch_size: configuration[:batch_size]],
+        defn_options: defn_options()
+      ]
+
+      with {:ok, model_info} <-
+             ImageVision.BumblebeeModel.load(
+               &Bumblebee.load_model/2,
+               model,
+               configuration[:model_options]
+             ),
+           {:ok, featurizer} <-
+             ImageVision.BumblebeeModel.load(
+               &Bumblebee.load_featurizer/2,
+               featurizer,
+               configuration[:featurizer_options]
+             ),
+           {:ok, serving} <-
+             ImageVision.BumblebeeModel.serving(
+               fn -> builder.(model_info, featurizer, serving_options) end,
+               model
+             ) do
+        {Nx.Serving, serving: serving, name: configuration[:name], batch_timeout: 100}
       end
-    end
-
-    @doc false
-    def embedding_serving(model, model_options, featurizer, featurizer_options, batch_size) do
-      with {:ok, model_info} <- load_model(model, model_options),
-           {:ok, featurizer} <- load_featurizer(featurizer, featurizer_options) do
-        serving =
-          Bumblebee.Vision.image_embedding(model_info, featurizer,
-            compile: [batch_size: batch_size],
-            defn_options: defn_options()
-          )
-
-        {:ok, serving}
-      end
-    end
-
-    defp load_model(model, model_options) do
-      model
-      |> Bumblebee.load_model(model_options)
-      |> ImageVision.Errors.wrap_model_load(model)
-    end
-
-    defp load_featurizer(featurizer, featurizer_options) do
-      featurizer
-      |> Bumblebee.load_featurizer(featurizer_options)
-      |> ImageVision.Errors.wrap_model_load(featurizer)
     end
 
     defp defn_options do
@@ -359,10 +336,9 @@ if ImageVision.bumblebee_configured?() do
     def classify(image, options \\ [])
 
     def classify(%Vimage{} = image, options) do
-      backend = Keyword.get(options, :backend, Nx.default_backend())
-      server = Keyword.get(options, :server, @default_classifier_name)
-
-      with {:ok, tensor} <- to_classification_tensor(image, backend) do
+      with :ok <- ImageVision.Options.validate(options, :classify, []),
+           {:ok, tensor} <- to_classification_tensor(image, options) do
+        server = Keyword.get(options, :server, @default_classifier_name)
         ImageVision.Serving.run(server, tensor, :predictions, :classify)
       end
     end
@@ -462,16 +438,9 @@ if ImageVision.bumblebee_configured?() do
             {:ok, [String.t()]} | {:error, Image.error()}
 
     def labels(image, options \\ []) do
-      {min_score, options} = Keyword.pop(options, :min_score, @min_score)
-
-      if is_number(min_score) and min_score >= 0 and min_score <= 1 do
+      with :ok <- ImageVision.Options.validate(options, :labels, min_score: :unit_interval) do
+        {min_score, options} = Keyword.pop(options, :min_score, @min_score)
         filtered_labels(image, min_score, options)
-      else
-        ImageVision.Errors.invalid_argument(
-          min_score,
-          :labels,
-          "a number in [0.0, 1.0] for :min_score"
-        )
       end
     end
 
@@ -579,10 +548,9 @@ if ImageVision.bumblebee_configured?() do
     def embed(image, options \\ [])
 
     def embed(%Vimage{} = image, options) do
-      backend = Keyword.get(options, :backend, Nx.default_backend())
-      server = Keyword.get(options, :server, @default_embedder_name)
-
-      with {:ok, tensor} <- to_classification_tensor(image, backend),
+      with :ok <- ImageVision.Options.validate(options, :embed, []),
+           {:ok, tensor} <- to_classification_tensor(image, options),
+           server = Keyword.get(options, :server, @default_embedder_name),
            {:ok, output} <- ImageVision.Serving.run(server, tensor, :embedding, :embed) do
         {:ok, output.embedding}
       end
@@ -633,7 +601,9 @@ if ImageVision.bumblebee_configured?() do
       |> ImageVision.Errors.unwrap!()
     end
 
-    defp to_classification_tensor(%Vimage{} = image, backend) do
+    defp to_classification_tensor(%Vimage{} = image, options) do
+      backend = Keyword.get(options, :backend, Nx.default_backend())
+
       with {:ok, image} <- ImageVision.Orientation.upright(image),
            {:ok, flattened} <- Image.flatten(image),
            {:ok, srgb} <- Image.to_colorspace(flattened, :srgb) do

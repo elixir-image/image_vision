@@ -72,6 +72,8 @@ if ImageVision.bumblebee_configured?() do
     @default_repo "openai/clip-vit-base-patch32"
     @default_template "a photo of {label}"
 
+    @classify_options [repo: :string, template: :string_or_nil]
+
     @doc """
     Classifies an image against a list of candidate labels.
 
@@ -106,8 +108,8 @@ if ImageVision.bumblebee_configured?() do
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
       when `image` is not an image, `labels` is not a non-empty list of
-      strings, or `:template` is neither a string nor `nil`, and
-      `:model_load_failed` when the model cannot be loaded.
+      strings, or an option is not valid, and `:model_load_failed` when
+      the model cannot be loaded or is not a CLIP model.
 
     ### Example
 
@@ -126,21 +128,13 @@ if ImageVision.bumblebee_configured?() do
     def classify(image, labels, options \\ [])
 
     def classify(%Vimage{} = image, [_ | _] = labels, options) do
-      template = Keyword.get(options, :template, @default_template)
-
-      cond do
-        not Enum.all?(labels, &is_binary/1) ->
-          invalid_labels(labels, :classify)
-
-        not (is_nil(template) or is_binary(template)) ->
-          ImageVision.Errors.invalid_argument(
-            template,
-            :classify,
-            "a string or nil for :template"
-          )
-
-        true ->
+      with :ok <- ImageVision.Options.validate(options, :classify, @classify_options) do
+        if ImageVision.Options.list_of?(labels, &ImageVision.Options.text?/1) do
+          template = Keyword.get(options, :template, @default_template)
           classify_valid(image, labels, template, options)
+        else
+          invalid_labels(labels, :classify)
+        end
       end
     end
 
@@ -300,8 +294,9 @@ if ImageVision.bumblebee_configured?() do
     * `{:ok, similarity}` with a float in `[-1.0, 1.0]`, or
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
-      when either argument is not an image, and `:model_load_failed`
-      when the model cannot be loaded.
+      when either argument is not an image or an option is not valid,
+      and `:model_load_failed` when the model cannot be loaded or is
+      not a CLIP model.
 
     ### Example
 
@@ -320,7 +315,8 @@ if ImageVision.bumblebee_configured?() do
     def similarity(image1, image2, options \\ [])
 
     def similarity(%Vimage{} = image1, %Vimage{} = image2, options) do
-      with {:ok, clip} <- load_clip(options),
+      with :ok <- ImageVision.Options.validate(options, :similarity, repo: :string),
+           {:ok, clip} <- load_clip(options),
            {:ok, embedding1} <- image_embedding(image1, clip),
            {:ok, embedding2} <- image_embedding(image2, clip) do
         similarity =
@@ -443,9 +439,13 @@ if ImageVision.bumblebee_configured?() do
     end
 
     defp build_clip(repo) do
-      with {:ok, model_info} <- load_part(&Bumblebee.load_model/1, repo),
-           {:ok, featurizer} <- load_part(&Bumblebee.load_featurizer/1, repo),
-           {:ok, tokenizer} <- load_part(&Bumblebee.load_tokenizer/1, repo) do
+      repository = {:hf, repo}
+
+      with {:ok, model_info} <- load_clip_model(repository),
+           {:ok, featurizer} <-
+             ImageVision.BumblebeeModel.load(&Bumblebee.load_featurizer/2, repository, []),
+           {:ok, tokenizer} <-
+             ImageVision.BumblebeeModel.load(&Bumblebee.load_tokenizer/2, repository, []) do
         {_init_fn, predict_fn} = Axon.build(model_info.model)
 
         {:ok,
@@ -458,10 +458,17 @@ if ImageVision.bumblebee_configured?() do
       end
     end
 
-    defp load_part(loader, repo) do
-      {:hf, repo}
-      |> loader.()
-      |> ImageVision.Errors.wrap_model_load(repo)
+    # Another model loads without complaint and fails when it is run,
+    # since its outputs are not CLIP's.
+    defp load_clip_model(repository) do
+      with {:ok, model_info} <-
+             ImageVision.BumblebeeModel.load(&Bumblebee.load_model/2, repository, []) do
+        if is_struct(model_info.spec, Bumblebee.Multimodal.Clip) do
+          {:ok, model_info}
+        else
+          ImageVision.BumblebeeModel.load_error(repository, "it is not a CLIP model")
+        end
+      end
     end
 
     defp image_embedding(image, clip) do
