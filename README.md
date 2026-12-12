@@ -45,7 +45,7 @@ def deps do
 end
 ```
 
-`:bumblebee` and `:ortex` are optional: omit either one and the modules that need it are not compiled. `:nx` and `:exla` are dependencies of `image_vision` itself, so they need no entry of their own.
+`:bumblebee` and `:ortex` are optional: omit either one and the modules that need it are not compiled. `:nx` and `:exla` are dependencies of `image_vision` itself, so they need no entry of their own, except with `runtime: false` (see [Loaded models](#loaded-models)).
 
 ## Quick start
 
@@ -210,19 +210,53 @@ config :image_vision, :cache_dir, "/var/lib/my_app/models"
 
 ### Loaded models
 
-Each task loads its model on first use and keeps it in `ImageVision.ModelRegistry`, a process the `:image_vision` application starts and supervises. To own that process yourself, set the dependency to `runtime: false` and add the registry to your own supervision tree:
+Each task loads its model on first use and keeps it in `ImageVision.ModelRegistry`, a process the `:image_vision` application starts and supervises. Nothing needs configuring.
+
+To own that process yourself, set the dependency to `runtime: false`. Mix then starts neither `:image_vision` nor the applications only it depends on, and leaves `:image_vision` out of releases, so `mix.exs` has to name them:
 
 ```elixir
 # mix.exs
-{:image_vision, "~> 0.6", runtime: false}
+def project do
+  [
+    # ...
+    releases: [my_app: [applications: [image_vision: :load]]]
+  ]
+end
 
+def application do
+  [
+    mod: {MyApp.Application, []},
+    extra_applications: [:logger, :exla, :image, :req]
+  ]
+end
+
+defp deps do
+  [
+    {:image_vision, "~> 0.6", runtime: false}
+    # :bumblebee and :ortex as above, without `runtime: false`
+  ]
+end
+```
+
+Then add the registry, and the servings you use, to your own supervision tree. They are not autostarted with `runtime: false`:
+
+```elixir
 # application.ex
 children = [
-  ImageVision.ModelRegistry
+  ImageVision.ModelRegistry,
+  Image.Classification.classifier()
 ]
 ```
 
-With `runtime: false`, the servings described below are not autostarted either; add the ones you use to the same `children` list.
+Each application has to be started before your own:
+
+* **`:exla`** — runs the Bumblebee models, and the tensor work when it is the default backend. Without it, a serving in your `children` stops your application from booting, and calls exit with "no process" for `EXLA.Client`.
+
+* **`:req`** — downloads the ONNX models. Without it, the first download returns an error with the reason `:download_failed`.
+
+* **`:image`** — starts the process and the applications that `image` itself relies on, such as `:vix`.
+
+The `releases:` entry adds `:image_vision` to the release without starting it. Without it, the release fails to boot because `ImageVision.ModelRegistry` does not exist.
 
 ### Classification serving
 

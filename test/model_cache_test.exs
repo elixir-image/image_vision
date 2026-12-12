@@ -86,6 +86,34 @@ defmodule ImageVision.ModelCacheTest do
       assert files(tmp_dir) == []
     end
 
+    test "returns :download_failed when the :req application is not started",
+         %{tmp_dir: tmp_dir} do
+      stop_req()
+
+      # Connection options make Req start a connection pool of its own,
+      # which fails with an exit where the shared pool raises.
+      for options <- [[], [connect_options: [timeout: 1_000]]] do
+        Req.default_options(options)
+
+        assert {:error, %Image.Error{reason: :download_failed} = error} =
+                 ModelCache.fetch(@repo, @file_name)
+
+        assert error.value =~ @file_name
+        assert error.message =~ "the :req application is not started"
+        assert files(tmp_dir) == []
+      end
+
+      assert_raise Image.Error, fn -> ModelCache.fetch!(@repo, @file_name) end
+    end
+
+    test "does not need the :req application when Req is given another adapter" do
+      stop_req()
+      respond([{200, ["model"], :ok}])
+
+      assert {:ok, path} = ModelCache.fetch(@repo, @file_name)
+      assert File.read!(path) == "model"
+    end
+
     test "a directory that cannot be written to returns :cache_dir_unavailable",
          %{tmp_dir: tmp_dir} do
       directory = Path.join([tmp_dir, @repo, "onnx"])
@@ -120,6 +148,11 @@ defmodule ImageVision.ModelCacheTest do
   defp respond(responses) do
     start_supervised!({CannedAdapter, responses})
     Req.default_options(adapter: CannedAdapter, retry_delay: 0)
+  end
+
+  defp stop_req do
+    on_exit(fn -> {:ok, _started} = Application.ensure_all_started(:req) end)
+    :ok = Application.stop(:req)
   end
 
   defp files(directory) do

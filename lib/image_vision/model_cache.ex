@@ -65,7 +65,8 @@ defmodule ImageVision.ModelCache do
     cache directory cannot be created or written to, or
 
   * `{:error, %Image.Error{reason: :download_failed}}` if the download
-    fails. The error's `:value` is the URL.
+    fails, or the `:req` application is not started. The error's
+    `:value` is the URL.
 
   ### Example
 
@@ -246,14 +247,45 @@ defmodule ImageVision.ModelCache do
   defp get(url, tmp, device) do
     Logger.info("[image_vision] downloading #{url}")
     write = &write_chunk(&1, &2, device)
-    response = Req.get(url, into: write, redirect: true, receive_timeout: 600_000)
-    result = finish(response, url, tmp)
+
+    result =
+      url
+      |> request(write)
+      |> finish(url, tmp)
+
     File.close(device)
 
     with {:error, _error} <- result do
       File.rm(tmp)
       result
     end
+  end
+
+  # The boundary with Req, which raises or exits for a request it cannot
+  # make, such as any request when its application is not started. It is
+  # not checked for beforehand: Req can be configured with an adapter or
+  # a connection pool that does not need it.
+  defp request(url, write) do
+    Req.get(url, into: write, redirect: true, receive_timeout: 600_000)
+  rescue
+    exception -> {:error, request_failure(Exception.message(exception))}
+  catch
+    :exit, reason -> {:error, request_failure(Exception.format_exit(reason))}
+  end
+
+  defp request_failure(detail) do
+    if req_started?() do
+      RuntimeError.exception(detail)
+    else
+      RuntimeError.exception(
+        "the :req application is not started. Start it before downloading a model, " <>
+          "for example by adding it to :extra_applications (#{detail})"
+      )
+    end
+  end
+
+  defp req_started? do
+    Enum.any?(Application.started_applications(), &match?({:req, _, _}, &1))
   end
 
   # Writes to the file by offset. Each response starts at the beginning,

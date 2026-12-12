@@ -23,13 +23,39 @@ defmodule ImageVision.ModelRegistry do
   so the `:image_vision` application is not started, and add the
   registry to your own supervision tree:
 
-      # mix.exs
+      # mix.exs, in deps/0
       {:image_vision, "~> 0.6", runtime: false}
 
       # application.ex
       children = [
         ImageVision.ModelRegistry
       ]
+
+  With `runtime: false` Mix does not start the applications that only
+  `:image_vision` depends on, and leaves `:image_vision` out of
+  releases. Name them in `mix.exs`:
+
+      # in application/0
+      extra_applications: [:logger, :exla, :image, :req]
+
+      # in project/0
+      releases: [my_app: [applications: [image_vision: :load]]]
+
+  Each must start before your own application:
+
+  * `:exla` runs the Bumblebee models, and the tensor work when it is
+    the default Nx backend. Without it, calls exit because
+    `EXLA.Client` is not running, and a serving in your supervision
+    tree stops your application from booting.
+
+  * `:req` downloads the ONNX models. Without it, the first download
+    returns an error with the reason `:download_failed`.
+
+  * `:image` starts the process and the applications that `image`
+    relies on.
+
+  Without the `releases:` entry, a release fails to boot because this
+  module is not in it.
 
   When the registry is not running, models are loaded on every call
   and a warning is logged.

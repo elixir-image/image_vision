@@ -14,7 +14,7 @@
 
 * A bang variant of every public function (`detect!/2`, `segment!/2`, `labels!/2`, …) that returns the value or raises `Image.Error`.
 
-* `ImageVision.ModelRegistry` keeps loaded models in a supervised ETS table, replacing lazy `:persistent_term` writes. A host can own it with `runtime: false`.
+* `ImageVision.ModelRegistry` keeps loaded models in a supervised ETS table, replacing lazy `:persistent_term` writes. A host can own it with `runtime: false`; the README lists the applications to start and the release setting that needs.
 
 * `mix image_vision.download_models --face` pre-downloads the YuNet face detection model, and a run with no flags now includes it.
 
@@ -29,6 +29,8 @@
 * A Bumblebee-backed call whose serving is not running on any connected node returns `:serving_not_started`, and one that stops during the call `:inference_failed`, instead of exiting. `compose_overlay/3` reports a failed overlay instead of skipping it.
 
 * A model for another task returns `:inference_failed` or `:model_load_failed`, and a cache directory that cannot be written to, or a full disk, `:cache_dir_unavailable`. They raised, or returned the raw tensors as a result.
+
+* A model download when the `:req` application is not started returns `:download_failed`, with a message that says so, instead of raising.
 
 * An image with an EXIF orientation tag gets correct boxes, masks and overlays; they were scaled to the unrotated image. Classification, embedding, captioning and zero-shot see it the right way up.
 
