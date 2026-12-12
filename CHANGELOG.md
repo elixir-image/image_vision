@@ -38,6 +38,8 @@
 
 * `Image.Detection.draw_bbox_with_labels/3` draws a label as plain text. One with `&`, `<` or a control character failed with an XML parse error, and markup in a label was drawn as part of the picture.
 
+* `Image.Segmentation.segment_panoptic/2` also limits the long side of the model's input to 1333 pixels, as the model was trained. A 3000 x 100 image takes under a second instead of over a minute, and scores change for images longer than 5:3.
+
 * Declares `nx_image` as a dependency, so `Image.Segmentation` and `Image.Background` work without Bumblebee. Builds without Bumblebee no longer warn.
 
 * `Image.FaceDetection` letterboxes instead of stretching to the model's square input, so it finds faces in images wider or taller than about 2:1, with boxes of the right shape. Images far from square are also searched in up to 24 overlapping tiles, so small faces are found at full resolution.

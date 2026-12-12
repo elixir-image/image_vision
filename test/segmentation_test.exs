@@ -147,6 +147,27 @@ defmodule Image.SegmentationTest do
       assert length(all_segments) >= length(high_segments),
              "higher min_score should return fewer or equal segments"
     end
+
+    test "gives the model a long image at the size it was trained with" do
+      # A strip of desks and people about five times as wide as it is
+      # high. Enlarged until its short side is 800 pixels, it is three
+      # times too large and the laptop scores 0.7.
+      picture = Image.open!(Path.join(__DIR__, "support/images/elixir_warsaw_meetup.png"))
+      strip = Image.crop!(picture, 0, 300, Image.width(picture), 250)
+
+      segments = Image.Segmentation.segment_panoptic!(strip, min_score: 0.9)
+
+      assert %{mask: mask} = Enum.find(segments, &(&1.label == "laptop"))
+      assert {Image.width(mask), Image.height(mask)} == {Image.width(strip), 250}
+    end
+
+    test "returns a list for an image a pixel high or wide" do
+      for {width, height} <- [{3000, 1}, {1, 3000}, {1, 1}] do
+        image = Image.new!(width, height, color: [120, 120, 120])
+        assert {:ok, segments} = Image.Segmentation.segment_panoptic(image)
+        assert is_list(segments)
+      end
+    end
   end
 
   describe "segment/2 with :multimask" do

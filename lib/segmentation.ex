@@ -96,7 +96,9 @@ if ImageVision.ortex_configured?() do
     @detr_model_file "onnx/model.onnx"
     @detr_config_file "config.json"
     # Resize short side to 800, keeping aspect (standard DETR pre-processing).
+    # The sizes the model was trained with, from its preprocessor_config.json.
     @detr_short_side 800
+    @detr_long_side 1333
     @detr_no_object_class 250
 
     # Canonical COCO panoptic id → label map (133 categories, IDs 1-200
@@ -963,15 +965,20 @@ if ImageVision.ortex_configured?() do
 
     # --- Private: DETR-panoptic pre/post --------------------------------
 
-    # Resize so short side = @detr_short_side, preserving aspect ratio.
+    # Resize so short side = @detr_short_side, or so long side =
+    # @detr_long_side where that gives a smaller image, preserving aspect
+    # ratio. Without the second limit a long, thin image is enlarged many
+    # times over: 3000 x 100 to 24000 x 800, which takes over a minute.
     # Returns {:ok, {batch_tensor, pixel_mask}}.
     defp detr_preprocess(%Vimage{} = image) do
       orig_w = Image.width(image)
       orig_h = Image.height(image)
 
-      scale = @detr_short_side / min(orig_w, orig_h)
-      target_w = round(orig_w * scale)
-      target_h = round(orig_h * scale)
+      scale =
+        min(@detr_short_side / min(orig_w, orig_h), @detr_long_side / max(orig_w, orig_h))
+
+      target_w = max(1, round(orig_w * scale))
+      target_h = max(1, round(orig_h * scale))
 
       with {:ok, flat} <- Image.flatten(image),
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb),
