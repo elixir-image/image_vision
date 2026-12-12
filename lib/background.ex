@@ -40,6 +40,13 @@ if ImageVision.ortex_configured?() do
     Override via `:repo` and `:model_file` to use the full BiRefNet
     or another compatible export.
 
+    ## Photos with an orientation tag
+
+    Phones usually store a photo unrotated, with an EXIF tag that says
+    which way up it is. The cutout and the mask are the right way up,
+    as a viewer shows the photo. Call `Image.autorotate/1` on the image
+    yourself before combining it with a mask from `mask/2`.
+
     ## Optional dependency
 
     This module is only available when [Ortex](https://hex.pm/packages/ortex)
@@ -97,12 +104,19 @@ if ImageVision.ortex_configured?() do
 
     """
     @spec remove(Vimage.t(), Keyword.t()) :: {:ok, Vimage.t()} | {:error, Image.error()}
-    def remove(image, options \\ []) do
-      with {:ok, mask_image} <- mask(image, options),
+    def remove(image, options \\ [])
+
+    def remove(%Vimage{} = image, options) do
+      with {:ok, image} <- ImageVision.Orientation.upright(image),
+           {:ok, mask_image} <- mask(image, options),
            {:ok, flat} <- Image.flatten(image),
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb) do
         Image.add_alpha(srgb, mask_image)
       end
+    end
+
+    def remove(image, _options) do
+      ImageVision.Errors.invalid_image(image, :remove)
     end
 
     @doc """
@@ -146,8 +160,8 @@ if ImageVision.ortex_configured?() do
     @doc """
     Computes a foreground mask for an image.
 
-    Returns a single-band greyscale image at the original dimensions
-    where pixel intensity reflects the model's confidence that the
+    Returns a single-band greyscale image with the dimensions of the
+    input image the right way up, where pixel intensity reflects the model's confidence that the
     pixel belongs to the foreground.
 
     ### Arguments
@@ -167,8 +181,8 @@ if ImageVision.ortex_configured?() do
     ### Returns
 
     * `{:ok, mask}` where `mask` is a single-band
-      `t:Vix.Vips.Image.t/0` at the input image's width and height.
-      Pixel values are in `[0, 255]` where higher values are more
+      `t:Vix.Vips.Image.t/0` with the width and height of the input
+      image the right way up. Pixel values are in `[0, 255]` where higher values are more
       confidently foreground, or
 
     * `{:error, %Image.Error{}}`. The reason is `:invalid_argument`
@@ -191,7 +205,8 @@ if ImageVision.ortex_configured?() do
       repo = Keyword.get(options, :repo, @default_repo)
       model_file = Keyword.get(options, :model_file, @default_model_file)
 
-      with {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, model_file),
+      with {:ok, image} <- ImageVision.Orientation.upright(image),
+           {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, model_file),
            {:ok, tensor} <- preprocess(image),
            {:ok, {logits}} <- ImageVision.Onnx.run(model, tensor) do
         logits
@@ -220,8 +235,8 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * A single-band `t:Vix.Vips.Image.t/0` at the input image's width
-      and height.
+    * A single-band `t:Vix.Vips.Image.t/0` with the width and height
+      of the input image the right way up.
 
     ### Raises
 

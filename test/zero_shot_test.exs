@@ -1,6 +1,8 @@
 defmodule Image.ZeroShotTest do
   use ExUnit.Case, async: false
 
+  alias ImageVision.OrientedImages
+
   @moduletag :zero_shot
 
   @images Path.join(__DIR__, "support/images")
@@ -117,6 +119,25 @@ defmodule Image.ZeroShotTest do
       assert {:ok, score} = Image.ZeroShot.similarity(a, b)
       assert is_float(score)
       assert score >= -1.0 and score <= 1.0
+    end
+  end
+
+  describe "EXIF orientation" do
+    @describetag :ml
+
+    test "classify/3 and similarity/3 see the upright picture" do
+      picture = Image.open!(Path.join(@images, "puppy.webp"))
+      cat = Image.open!(Path.join(@images, "cat.png"))
+      scores = Image.ZeroShot.classify!(picture, ["a dog", "a cat"])
+      similarity = Image.ZeroShot.similarity!(picture, cat)
+
+      for {orientation, stored} <- OrientedImages.all(picture) do
+        assert Image.ZeroShot.classify!(stored, ["a dog", "a cat"]) == scores,
+               "orientation #{orientation}"
+
+        assert Image.ZeroShot.similarity!(stored, cat) == similarity, "orientation #{orientation}"
+        assert Image.ZeroShot.similarity!(cat, stored) == Image.ZeroShot.similarity!(cat, picture)
+      end
     end
   end
 

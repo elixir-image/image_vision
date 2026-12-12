@@ -8,6 +8,8 @@
 
 * `Image.FaceDetection.crop_largest/2` returns `%Image.Error{reason: :no_face_detected}` instead of the bare `:no_face_detected` atom.
 
+* Every result describes the picture the right way up: boxes, prompts, masks and cutouts of an image with an EXIF orientation tag are in the upright frame, and functions that draw or composite turn the image upright first. Call `Image.autorotate/1` before cropping with a box.
+
 ### Added
 
 * A bang variant of every public function (`detect!/2`, `segment!/2`, `labels!/2`, …) that returns the value or raises `Image.Error`.
@@ -23,6 +25,8 @@
 ### Fixed
 
 * A Bumblebee-backed call whose serving is not running on any connected node returns `:serving_not_started`, and one that stops during the call `:inference_failed`, instead of exiting. `compose_overlay/3` reports a failed overlay instead of skipping it.
+
+* An image with an EXIF orientation tag gets correct boxes, masks and overlays; they were scaled to the unrotated image. Classification, embedding, captioning and zero-shot see it the right way up.
 
 * Declares `nx_image` as a dependency, so `Image.Segmentation` and `Image.Background` work without Bumblebee. Builds without Bumblebee no longer warn.
 

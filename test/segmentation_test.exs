@@ -1,6 +1,8 @@
 defmodule Image.SegmentationTest do
   use ExUnit.Case, async: false
 
+  alias ImageVision.OrientedImages
+
   @moduletag :ortex
 
   @corpus_dir Path.join(__DIR__, "support/images/segmentation")
@@ -184,6 +186,72 @@ defmodule Image.SegmentationTest do
     end
   end
 
+  describe "EXIF orientation" do
+    setup do
+      %{picture: Image.open!(Path.join(__DIR__, "support/images/puppy.webp"))}
+    end
+
+    # Eight orientations, three prompts and about a second a call.
+    @tag :ml
+    @tag timeout: 300_000
+    test "segment/2 takes a prompt on, and returns a mask of, the upright picture", context do
+      for prompt <- [:auto, {:point, 600, 450}, {:box, 472, 300, 353, 369}] do
+        expected = Image.Segmentation.segment!(context.picture, prompt: prompt)
+
+        for {orientation, stored} <- OrientedImages.all(context.picture) do
+          result = Image.Segmentation.segment!(stored, prompt: prompt)
+          assert same_segment?(result, expected), "orientation #{orientation}"
+        end
+      end
+    end
+
+    @tag :ml
+    @tag timeout: 300_000
+    test "segment_panoptic/2 returns masks of the upright picture", %{picture: picture} do
+      assert [_ | _] = expected = Image.Segmentation.segment_panoptic!(picture)
+
+      for {orientation, stored} <- OrientedImages.all(picture) do
+        segments = Image.Segmentation.segment_panoptic!(stored)
+        assert length(segments) == length(expected), "orientation #{orientation}"
+
+        for {segment, expected_segment} <- Enum.zip(segments, expected) do
+          assert segment.label == expected_segment.label
+          assert same_segment?(segment, expected_segment), "orientation #{orientation}"
+        end
+      end
+    end
+
+    test "apply_mask/2 and compose_overlay/3 composite the upright picture", context do
+      width = Image.width(context.picture)
+      height = Image.height(context.picture)
+      {:ok, mask} = Image.new(width, height, color: 0, bands: 1)
+      {:ok, mask} = Image.Draw.rect(mask, 472, 300, 353, 369, color: 255)
+
+      cutout =
+        context.picture
+        |> Image.Segmentation.apply_mask!(mask)
+        |> OrientedImages.pixels()
+
+      overlay =
+        context.picture
+        |> Image.Segmentation.compose_overlay!([%{label: "dog", mask: mask}])
+        |> OrientedImages.pixels()
+
+      stored_masks = Map.new(OrientedImages.all(mask))
+
+      for {orientation, stored} <- OrientedImages.all(context.picture),
+          # The mask of a result, and one a caller stored like the image.
+          stored_mask <- [mask, stored_masks[orientation]] do
+        applied = Image.Segmentation.apply_mask!(stored, stored_mask)
+        assert OrientedImages.pixels(applied) == cutout, "orientation #{orientation}"
+
+        segments = [%{label: "dog", mask: stored_mask}]
+        composed = Image.Segmentation.compose_overlay!(stored, segments)
+        assert OrientedImages.pixels(composed) == overlay, "orientation #{orientation}"
+      end
+    end
+  end
+
   describe "invalid input" do
     # These return before any model is loaded, so they are not tagged
     # :ml and run in every CI row.
@@ -240,6 +308,11 @@ defmodule Image.SegmentationTest do
   # ---------------------------------------------------------------------------
   # Helpers
   # ---------------------------------------------------------------------------
+
+  defp same_segment?(result, expected) do
+    result.score == expected.score and
+      OrientedImages.pixels(result.mask) == OrientedImages.pixels(expected.mask)
+  end
 
   defp open_image(entry) do
     entry["file"]

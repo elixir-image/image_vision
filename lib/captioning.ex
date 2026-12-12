@@ -81,6 +81,12 @@ if ImageVision.bumblebee_configured?() do
     Or set `autostart: true` to have `ImageVision.Supervisor` start it
     when the `:image_vision` application starts.
 
+    ## Photos with an orientation tag
+
+    Phones usually store a photo unrotated, with an EXIF tag that says
+    which way up it is. The model is given the picture the right way
+    up, as a viewer shows it.
+
     ## Optional dependency
 
     This module is only available when [Bumblebee](https://hex.pm/packages/bumblebee),
@@ -304,7 +310,8 @@ if ImageVision.bumblebee_configured?() do
     end
 
     defp to_caption_tensor(%Vimage{} = image, backend) do
-      with {:ok, flat} <- Image.flatten(image),
+      with {:ok, image} <- ImageVision.Orientation.upright(image),
+           {:ok, flat} <- Image.flatten(image),
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb) do
         Image.to_nx(srgb, shape: :hwc, backend: backend)
       end

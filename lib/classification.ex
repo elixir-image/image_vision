@@ -88,6 +88,12 @@ if ImageVision.bumblebee_configured?() do
           Supervisor.start_link(children, strategy: :one_for_one)
         end
 
+    ## Photos with an orientation tag
+
+    Phones usually store a photo unrotated, with an EXIF tag that says
+    which way up it is. The model is given the picture the right way
+    up, as a viewer shows it.
+
     ## Optional dependency
 
     This module is only available when [Bumblebee](https://hex.pm/packages/bumblebee),
@@ -628,7 +634,8 @@ if ImageVision.bumblebee_configured?() do
     end
 
     defp to_classification_tensor(%Vimage{} = image, backend) do
-      with {:ok, flattened} <- Image.flatten(image),
+      with {:ok, image} <- ImageVision.Orientation.upright(image),
+           {:ok, flattened} <- Image.flatten(image),
            {:ok, srgb} <- Image.to_colorspace(flattened, :srgb) do
         Image.to_nx(srgb, shape: :hwc, backend: backend)
       end

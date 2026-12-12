@@ -1,6 +1,8 @@
 defmodule Image.DetectionTest do
   use ExUnit.Case, async: false
 
+  alias ImageVision.OrientedImages
+
   @moduletag :ortex
 
   @images Path.join(__DIR__, "support/images")
@@ -138,6 +140,33 @@ defmodule Image.DetectionTest do
     union = w1 * h1 + w2 * h2 - intersection
 
     if union == 0, do: 0.0, else: intersection / union
+  end
+
+  describe "EXIF orientation" do
+    @tag :ml
+    test "detect/2 returns the boxes of the upright picture" do
+      picture = Image.open!(Path.join(@images, "puppy.webp"))
+      assert [_ | _] = expected = Image.Detection.detect!(picture)
+
+      for {orientation, stored} <- OrientedImages.all(picture) do
+        assert Image.Detection.detect!(stored) == expected, "orientation #{orientation}"
+      end
+    end
+
+    test "draw_bbox_with_labels/3 draws on the upright picture" do
+      picture = Image.open!(Path.join(@images, "puppy.webp"))
+      detections = [%{label: "dog", score: 0.9, box: {472, 300, 353, 369}}]
+
+      expected =
+        detections
+        |> Image.Detection.draw_bbox_with_labels!(picture)
+        |> OrientedImages.pixels()
+
+      for {orientation, stored} <- OrientedImages.all(picture) do
+        drawn = Image.Detection.draw_bbox_with_labels!(detections, stored)
+        assert OrientedImages.pixels(drawn) == expected, "orientation #{orientation}"
+      end
+    end
   end
 
   describe "draw_bbox_with_labels/3" do

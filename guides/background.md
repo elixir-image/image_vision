@@ -26,7 +26,9 @@ iex> {:ok, mask} = Image.Background.mask(photo)
 iex> Image.write!(mask, "mask.png")
 ```
 
-The mask is a single-band greyscale image at the same dimensions as the input. Pixel intensity reflects model confidence: pure white (255) is "definitely foreground", pure black (0) is "definitely background", values in between reflect uncertainty at boundaries.
+The mask is a single-band greyscale image with the same dimensions as the input. Pixel intensity reflects model confidence: pure white (255) is "definitely foreground", pure black (0) is "definitely background", values in between reflect uncertainty at boundaries.
+
+A photo with an EXIF orientation tag, as phones usually store them, gives a cutout and a mask that are the right way up, as a viewer shows the photo. Call `Image.autorotate/1` on the photo yourself before combining it with the mask.
 
 ## When to use this vs. segmentation
 

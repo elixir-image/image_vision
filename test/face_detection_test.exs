@@ -1,6 +1,8 @@
 defmodule Image.FaceDetectionTest do
   use ExUnit.Case, async: false
 
+  alias ImageVision.OrientedImages
+
   @moduletag :ortex
 
   # Fixtures pinned to the smallest face count we expect at the
@@ -275,6 +277,45 @@ defmodule Image.FaceDetectionTest do
 
       assert {:ok, %Vix.Vips.Image{}} =
                Image.FaceDetection.draw_boxes(faces, image, show_landmarks?: false)
+    end
+  end
+
+  describe "EXIF orientation" do
+    setup do
+      %{picture: Image.open!(Path.join(__DIR__, "support/images/Kip_small.jpg"))}
+    end
+
+    @tag :ml
+    test "detect/2, boxes/2 and crop_largest/2 work on the upright picture", %{picture: picture} do
+      assert [_ | _] = faces = Image.FaceDetection.detect!(picture)
+      boxes = Image.FaceDetection.boxes!(picture)
+
+      crop =
+        picture
+        |> Image.FaceDetection.crop_largest!()
+        |> OrientedImages.pixels()
+
+      for {orientation, stored} <- OrientedImages.all(picture) do
+        assert Image.FaceDetection.detect!(stored) == faces, "orientation #{orientation}"
+        assert Image.FaceDetection.boxes!(stored) == boxes, "orientation #{orientation}"
+
+        assert OrientedImages.pixels(Image.FaceDetection.crop_largest!(stored)) == crop,
+               "orientation #{orientation}"
+      end
+    end
+
+    test "draw_boxes/3 draws on the upright picture", %{picture: picture} do
+      faces = [%{box: {84, 57, 140, 190}, score: 0.9, landmarks: [{120, 130}, {180, 130}]}]
+
+      expected =
+        faces
+        |> Image.FaceDetection.draw_boxes!(picture)
+        |> OrientedImages.pixels()
+
+      for {orientation, stored} <- OrientedImages.all(picture) do
+        drawn = Image.FaceDetection.draw_boxes!(faces, stored)
+        assert OrientedImages.pixels(drawn) == expected, "orientation #{orientation}"
+      end
     end
   end
 

@@ -55,6 +55,15 @@ if ImageVision.ortex_configured?() do
     Both can be overridden via options — see `segment/2` and
     `segment_panoptic/2` for details.
 
+    ## Photos with an orientation tag
+
+    Phones usually store a photo unrotated, with an EXIF tag that says
+    which way up it is. Prompts and masks are in the coordinates of the
+    picture the right way up, as a viewer shows it. `apply_mask/2` and
+    `compose_overlay/3` turn the image upright before combining it with
+    a mask. Call `Image.autorotate/1` on the image yourself before
+    combining it with a mask in any other way.
+
     ## Optional dependency
 
     This module is only available when
@@ -252,8 +261,9 @@ if ImageVision.ortex_configured?() do
 
     * `:label` — COCO panoptic class name, e.g. `"person"` or `"road"`.
     * `:score` — confidence score in `[0.0, 1.0]`.
-    * `:mask` — single-band `t:Vix.Vips.Image.t/0`; white (255) pixels
-      belong to this segment, black (0) do not.
+    * `:mask` — single-band `t:Vix.Vips.Image.t/0` with the dimensions
+      of the image the right way up; white (255) pixels belong to this
+      segment, black (0) do not.
 
     """
     @type segment :: %{
@@ -266,8 +276,9 @@ if ImageVision.ortex_configured?() do
     A mask returned by `segment/2`.
 
     * `:score` — SAM IoU prediction score.
-    * `:mask` — single-band `t:Vix.Vips.Image.t/0` in original image
-      dimensions; white pixels are the segmented object.
+    * `:mask` — single-band `t:Vix.Vips.Image.t/0` with the dimensions
+      of the image the right way up; white pixels are the segmented
+      object.
 
     """
     @type mask_result :: %{score: float(), mask: Vimage.t()}
@@ -288,7 +299,8 @@ if ImageVision.ortex_configured?() do
 
     ### Options
 
-    * `:prompt` selects what to segment:
+    * `:prompt` selects what to segment, in pixel coordinates of the
+      image the right way up:
       * `:auto` — segment the object at the image centre (default).
       * `{:point, x, y}` — segment the object at pixel `(x, y)`.
       * `{:box, x, y, w, h}` — segment the object inside the box.
@@ -339,6 +351,16 @@ if ImageVision.ortex_configured?() do
     def segment(image, options \\ [])
 
     def segment(%Vimage{} = image, options) do
+      with {:ok, image} <- ImageVision.Orientation.upright(image) do
+        segment_upright(image, options)
+      end
+    end
+
+    def segment(image, _options) do
+      ImageVision.Errors.invalid_image(image, :segment)
+    end
+
+    defp segment_upright(image, options) do
       prompt = Keyword.get(options, :prompt, :auto)
       repo = Keyword.get(options, :repo, @sam_repo)
       encoder_file = Keyword.get(options, :encoder_file, @sam_encoder_file)
@@ -359,10 +381,6 @@ if ImageVision.ortex_configured?() do
         geometry = {orig_w, orig_h, resized_w, resized_h}
         sam_results(masks_raw, iou_preds, geometry, options)
       end
-    end
-
-    def segment(image, _options) do
-      ImageVision.Errors.invalid_image(image, :segment)
     end
 
     @doc """
@@ -460,7 +478,8 @@ if ImageVision.ortex_configured?() do
       repo = Keyword.get(options, :repo, @detr_repo)
       model_file = Keyword.get(options, :model_file, @detr_model_file)
 
-      with {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, model_file),
+      with {:ok, image} <- ImageVision.Orientation.upright(image),
+           {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, model_file),
            {:ok, id2label} <- load_detr_labels(repo),
            {:ok, batch} <- detr_preprocess(image),
            {:ok, {logits, _pred_boxes, pred_masks}} <- ImageVision.Onnx.run(model, batch) do
@@ -523,7 +542,8 @@ if ImageVision.ortex_configured?() do
 
     White pixels in the mask become fully opaque; black pixels become
     fully transparent. The result is an RGBA image suitable for
-    compositing or exporting with transparency.
+    compositing or exporting with transparency. An image or mask with
+    an EXIF orientation tag is turned upright first.
 
     ### Arguments
 
@@ -552,7 +572,9 @@ if ImageVision.ortex_configured?() do
     @spec apply_mask(Vimage.t(), Vimage.t()) ::
             {:ok, Vimage.t()} | {:error, Image.error()}
     def apply_mask(%Vimage{} = image, %Vimage{} = mask) do
-      with {:ok, flat} <- Image.flatten(image),
+      with {:ok, image} <- ImageVision.Orientation.upright(image),
+           {:ok, mask} <- ImageVision.Orientation.upright(mask),
+           {:ok, flat} <- Image.flatten(image),
            {:ok, srgb} <- Image.to_colorspace(flat, :srgb) do
         Image.add_alpha(srgb, mask)
       end
@@ -606,7 +628,8 @@ if ImageVision.ortex_configured?() do
     Overlays colour-coded segment masks on an image.
 
     Each segment gets a distinct colour. Useful for visualising the
-    output of `segment_panoptic/2`.
+    output of `segment_panoptic/2`. An image or mask with an EXIF
+    orientation tag is turned upright first.
 
     ### Arguments
 
@@ -729,9 +752,11 @@ if ImageVision.ortex_configured?() do
     end
 
     defp overlay_segments(image, segments, opacity) do
-      segments
-      |> Enum.with_index()
-      |> Enum.reduce_while({:ok, image}, &overlay_step(&1, &2, opacity))
+      with {:ok, image} <- ImageVision.Orientation.upright(image) do
+        segments
+        |> Enum.with_index()
+        |> Enum.reduce_while({:ok, image}, &overlay_step(&1, &2, opacity))
+      end
     end
 
     defp overlay_step({%{mask: mask}, index}, {:ok, base}, opacity) do
@@ -1069,7 +1094,8 @@ if ImageVision.ortex_configured?() do
       h = Image.height(base)
 
       # Scale mask values by the desired opacity fraction (linear: out = in * a + b).
-      with {:ok, scaled_alpha} <- scale_alpha(mask, opacity),
+      with {:ok, mask} <- ImageVision.Orientation.upright(mask),
+           {:ok, scaled_alpha} <- scale_alpha(mask, opacity),
            {:ok, color_layer} <- Image.new(w, h, color: [r, g, b]),
            {:ok, overlay} <- Image.add_alpha(color_layer, scaled_alpha) do
         Image.compose(base, overlay)

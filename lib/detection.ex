@@ -42,6 +42,17 @@ if ImageVision.ortex_configured?() do
         |> Image.Detection.detect!()
         |> Image.Detection.draw_bbox_with_labels!(image)
 
+    ## Photos with an orientation tag
+
+    Phones usually store a photo unrotated, with an EXIF tag that says
+    which way up it is. Boxes are in the coordinates of the picture the
+    right way up, as a viewer shows it, and `draw_bbox_with_labels/3`
+    draws on it that way up, so the two line up. Turn the image upright
+    yourself before using a box for anything else, such as a crop:
+
+        {:ok, {upright, _flags}} = Image.autorotate(image)
+        {:ok, crop} = Image.crop(upright, x, y, width, height)
+
     ## Optional dependency
 
     This module is only available when [Ortex](https://hex.pm/packages/ortex)
@@ -89,7 +100,7 @@ if ImageVision.ortex_configured?() do
     * `:score` is the confidence score, a float in `[0.0, 1.0]`.
 
     * `:box` is `{x, y, width, height}` in pixel coordinates of the
-      original image. `(x, y)` is the top-left corner.
+      image the right way up. `(x, y)` is the top-left corner.
 
     """
     @type detection :: %{
@@ -147,7 +158,8 @@ if ImageVision.ortex_configured?() do
       repo = Keyword.get(options, :repo, @default_repo)
       filename = Keyword.get(options, :filename, @default_filename)
 
-      with {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, filename),
+      with {:ok, image} <- ImageVision.Orientation.upright(image),
+           {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, filename),
            {:ok, {batch, scale_x, scale_y}} <- preprocess(image),
            {:ok, {logits, pred_boxes}} <- ImageVision.Onnx.run(model, batch) do
         detections =
@@ -212,7 +224,8 @@ if ImageVision.ortex_configured?() do
 
     * `detections` is the list returned from `detect/2`.
 
-    * `image` is the image upon which detection was run.
+    * `image` is the image upon which detection was run. It is turned
+      upright first if it has an EXIF orientation tag.
 
     * `options` is a keyword list of options.
 
@@ -297,7 +310,8 @@ if ImageVision.ortex_configured?() do
 
     * `detections` is the list returned from `detect/2`.
 
-    * `image` is the image upon which detection was run.
+    * `image` is the image upon which detection was run. It is turned
+      upright first if it has an EXIF orientation tag.
 
     * `options` is a keyword list of options.
 
@@ -346,9 +360,6 @@ if ImageVision.ortex_configured?() do
       stroke_width = Keyword.get(options, :stroke_width, 2)
       font_size = Keyword.get(options, :font_size, 13)
 
-      width = Image.width(image)
-      height = Image.height(image)
-
       label_height = font_size + 5
       text_baseline = font_size + 1
 
@@ -376,15 +387,20 @@ if ImageVision.ortex_configured?() do
           """
         end)
 
+      with {:ok, image} <- ImageVision.Orientation.upright(image),
+           {:ok, overlay} <- svg_overlay(boxes_svg, image) do
+        Image.compose(image, overlay)
+      end
+    end
+
+    defp svg_overlay(body, image) do
       svg = """
-      <svg xmlns="http://www.w3.org/2000/svg" width="#{width}" height="#{height}">
-        #{boxes_svg}
+      <svg xmlns="http://www.w3.org/2000/svg" width="#{Image.width(image)}" height="#{Image.height(image)}">
+        #{body}
       </svg>
       """
 
-      with {:ok, overlay} <- Image.open(svg, access: :sequential) do
-        Image.compose(image, overlay)
-      end
+      Image.open(svg, access: :sequential)
     end
 
     @doc """

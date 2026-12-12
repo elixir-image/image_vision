@@ -19,7 +19,7 @@ iex> hd(faces)
 
 Each detection is a map with:
 
-* `:box` — `{x, y, width, height}` in pixel coordinates of the original image.
+* `:box` — `{x, y, width, height}` in pixel coordinates of the image the right way up.
 
 * `:score` — confidence score in `[0.0, 1.0]`.
 
@@ -80,6 +80,20 @@ iex> {:ok, portrait} = Image.FaceDetection.crop_largest(image, padding: 0.2)
 The largest face is chosen by bounding-box area. `:padding` is a fraction of each face dimension — `0.0` is a tight crop, `0.5` adds 50% on each side, `1.0` doubles the box. The expanded crop is clipped to the image bounds.
 
 When no face meets the score threshold, `crop_largest/2` returns `{:error, %Image.Error{reason: :no_face_detected}}`.
+
+## Photos with an orientation tag
+
+Phones usually store a photo unrotated, with an EXIF tag that says which way up it is. Boxes and landmarks are in the coordinates of the picture the right way up, as a viewer shows it. `draw_boxes/3` draws on it, and `crop_largest/2` crops it, that way up.
+
+`Image.crop/5` and the other functions of `image` work on the stored pixels, so turn the image upright yourself before using a box with them:
+
+```elixir
+iex> {:ok, [{x, y, width, height} | _]} = Image.FaceDetection.boxes(image)
+iex> {:ok, {upright, _flags}} = Image.autorotate(image)
+iex> {:ok, face} = Image.crop(upright, x, y, width, height)
+iex> {Image.width(face), Image.height(face)}
+{67, 99}
+```
 
 ## Default model
 

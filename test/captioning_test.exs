@@ -1,6 +1,8 @@
 defmodule Image.CaptioningTest do
   use ExUnit.Case, async: false
 
+  alias ImageVision.OrientedImages
+
   @moduletag :ml
   @moduletag :captioning
 
@@ -44,6 +46,17 @@ defmodule Image.CaptioningTest do
 
       assert Enum.any?(~w(dog puppy spaniel canine), &String.contains?(caption, &1)),
              "expected dog-related word in caption: #{inspect(caption)}"
+    end
+  end
+
+  describe "EXIF orientation" do
+    test "caption/2 describes the upright picture" do
+      picture = Image.open!(Path.join(@images, "puppy.webp"))
+      caption = Image.Captioning.caption!(picture)
+
+      for {orientation, stored} <- OrientedImages.all(picture) do
+        assert Image.Captioning.caption!(stored) == caption, "orientation #{orientation}"
+      end
     end
   end
 end

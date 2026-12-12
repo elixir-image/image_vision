@@ -60,6 +60,17 @@ if ImageVision.ortex_configured?() do
 
         {:ok, portrait} = Image.FaceDetection.crop_largest(image, padding: 0.2)
 
+    ## Photos with an orientation tag
+
+    Phones usually store a photo unrotated, with an EXIF tag that says
+    which way up it is. Boxes and landmarks are in the coordinates of
+    the picture the right way up, as a viewer shows it. `draw_boxes/3`
+    draws on it, and `crop_largest/2` crops it, that way up. Turn the
+    image upright yourself before using a box for anything else:
+
+        {:ok, {upright, _flags}} = Image.autorotate(image)
+        {:ok, crop} = Image.crop(upright, x, y, width, height)
+
     ## Optional dependency
 
     This module is only available when [Ortex](https://hex.pm/packages/ortex)
@@ -94,7 +105,7 @@ if ImageVision.ortex_configured?() do
 
     @typedoc """
     A bounding box `{x, y, width, height}` in pixel coordinates of the
-    original image. `(x, y)` is the top-left corner.
+    image the right way up. `(x, y)` is the top-left corner.
     """
     @type box :: {non_neg_integer(), non_neg_integer(), pos_integer(), pos_integer()}
 
@@ -102,12 +113,12 @@ if ImageVision.ortex_configured?() do
     A single detected face.
 
     * `:box` is `{x, y, width, height}` in pixel coordinates of
-      the original image. `(x, y)` is the top-left corner.
+      the image the right way up. `(x, y)` is the top-left corner.
 
     * `:score` is the confidence score, a float in `[0.0, 1.0]`.
 
     * `:landmarks` is a list of five `{x, y}` tuples in pixel
-      coordinates: right eye, left eye, nose tip, right mouth
+      coordinates of the same image: right eye, left eye, nose tip, right mouth
       corner, left mouth corner — in that order.
     """
     @type face :: %{
@@ -172,16 +183,7 @@ if ImageVision.ortex_configured?() do
       repo = Keyword.get(options, :repo, @default_repo)
       model_file = Keyword.get(options, :model_file, @default_model_file)
 
-      # `vips_thumbnail` (used inside `preprocess/1`) auto-applies
-      # the EXIF `Orientation` tag, so the model receives the
-      # upright image. The rest of this function operates on the
-      # same upright frame so `scale_x` / `scale_y` and the box-
-      # clamping `max_width` / `max_height` all agree. Without
-      # this step, iPhone photos (stored as landscape pixels +
-      # `Orientation = 6/8`) detect the face correctly but report
-      # box coordinates that, when applied to the un-rotated
-      # buffer, land elsewhere in the frame.
-      with {:ok, {image, _flags}} <- Image.autorotate(image),
+      with {:ok, image} <- ImageVision.Orientation.upright(image),
            {:ok, model} <- ImageVision.Onnx.load_cached(__MODULE__, repo, model_file),
            regions = regions(Image.width(image), Image.height(image)),
            {:ok, faces} <- detect_regions(regions, model, image, min_score, []) do
@@ -247,7 +249,7 @@ if ImageVision.ortex_configured?() do
     ### Returns
 
     * `{:ok, boxes}` where `boxes` is a list of `{x, y, width, height}`
-      tuples in pixel coordinates of the original image, or
+      tuples in pixel coordinates of the image the right way up, or
 
     * `{:error, %Image.Error{}}` with the reasons `detect/2` returns.
 
@@ -329,7 +331,7 @@ if ImageVision.ortex_configured?() do
 
     ### Returns
 
-    * `{:ok, cropped_image}`, or
+    * `{:ok, cropped_image}`, the right way up, or
 
     * `{:error, %Image.Error{reason: :no_face_detected}}` if no
       detection met `:min_score`, or
@@ -358,11 +360,7 @@ if ImageVision.ortex_configured?() do
     end
 
     defp crop_largest(image, padding, options) when is_number(padding) and padding >= 0 do
-      # Detection runs in the EXIF-rotated frame (see comment in
-      # `detect/2`). The crop has to run in the same frame, so we
-      # autorotate here too. Cheap no-op when the image has no
-      # orientation tag or `Orientation = 1`.
-      with {:ok, {image, _flags}} <- Image.autorotate(image),
+      with {:ok, image} <- ImageVision.Orientation.upright(image),
            {:ok, faces} <- detect(image, options) do
         crop_to_face(image, largest_face(faces), padding)
       end
@@ -455,7 +453,8 @@ if ImageVision.ortex_configured?() do
 
     * `detections` is the list returned from `detect/2`.
 
-    * `image` is the image upon which detection was run.
+    * `image` is the image upon which detection was run. It is turned
+      upright first if it has an EXIF orientation tag.
 
     * `options` is a keyword list of options.
 
@@ -519,7 +518,8 @@ if ImageVision.ortex_configured?() do
 
     * `detections` is the list returned from `detect/2`.
 
-    * `image` is the image upon which detection was run.
+    * `image` is the image upon which detection was run. It is turned
+      upright first if it has an EXIF orientation tag.
 
     * `options` is a keyword list of options.
 
@@ -569,9 +569,6 @@ if ImageVision.ortex_configured?() do
       font_size = Keyword.get(options, :font_size, 13)
       show_landmarks? = Keyword.get(options, :show_landmarks?, true)
 
-      width = Image.width(image)
-      height = Image.height(image)
-
       label_height = font_size + 5
       text_baseline = font_size + 1
 
@@ -594,15 +591,20 @@ if ImageVision.ortex_configured?() do
           """
         end)
 
+      with {:ok, image} <- ImageVision.Orientation.upright(image),
+           {:ok, overlay} <- svg_overlay(svg_body, image) do
+        Image.compose(image, overlay)
+      end
+    end
+
+    defp svg_overlay(body, image) do
       svg = """
-      <svg xmlns="http://www.w3.org/2000/svg" width="#{width}" height="#{height}">
-        #{svg_body}
+      <svg xmlns="http://www.w3.org/2000/svg" width="#{Image.width(image)}" height="#{Image.height(image)}">
+        #{body}
       </svg>
       """
 
-      with {:ok, overlay} <- Image.open(svg, access: :sequential) do
-        Image.compose(image, overlay)
-      end
+      Image.open(svg, access: :sequential)
     end
 
     defp landmark_svg(_marks, show_landmarks?, _radius, _color)

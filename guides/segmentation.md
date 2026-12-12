@@ -35,7 +35,7 @@ iex> {:ok, %{mask: mask}} = Image.Segmentation.segment(image, prompt: {:point, 6
 iex> {:ok, %{mask: mask}} = Image.Segmentation.segment(image, prompt: {:box, 300, 100, 700, 700})
 ```
 
-The box is `{x, y, width, height}` in pixel coordinates of the original image.
+The box is `{x, y, width, height}` in pixel coordinates of the image the right way up.
 
 ### Multiple prompts
 
@@ -72,6 +72,8 @@ iex> segments |> Enum.take(4) |> Enum.map(&{&1.label, Float.round(&1.score, 2)})
 Uses 250 COCO panoptic categories covering everyday objects and background regions.
 
 ## Composing results with the original image
+
+Phones usually store a photo unrotated, with an EXIF tag that says which way up it is. Prompts and masks are in the coordinates of the picture the right way up, as a viewer shows it, and the two functions below turn the image upright before combining it with a mask. Call `Image.autorotate/1` on the image yourself before combining it with a mask in any other way.
 
 ### Cut out a segmented object
 

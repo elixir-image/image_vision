@@ -1,6 +1,8 @@
 defmodule Image.ClassificationTest do
   use ExUnit.Case, async: false
 
+  alias ImageVision.OrientedImages
+
   @moduletag :ml
   @moduletag :classification
 
@@ -75,6 +77,22 @@ defmodule Image.ClassificationTest do
       assert {:ok, embedding} = Image.Classification.embed(image)
       assert Nx.shape(embedding) == {768}
       assert Nx.shape(Image.Classification.embed!(image)) == {768}
+    end
+  end
+
+  describe "EXIF orientation" do
+    @tag timeout: 300_000
+    test "classify/2, labels/2 and embed/2 see the upright picture" do
+      picture = Image.open!(Path.join(@images, "puppy.webp"))
+      predictions = Image.Classification.classify!(picture)
+      labels = Image.Classification.labels!(picture, min_score: 0.1)
+      embedding = Image.Classification.embed!(picture)
+
+      for {orientation, stored} <- OrientedImages.all(picture) do
+        assert Image.Classification.classify!(stored) == predictions, "orientation #{orientation}"
+        assert Image.Classification.labels!(stored, min_score: 0.1) == labels
+        assert Image.Classification.embed!(stored) == embedding, "orientation #{orientation}"
+      end
     end
   end
 end

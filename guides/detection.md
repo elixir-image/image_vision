@@ -19,7 +19,7 @@ Each detection is a map with:
 
 * `:score` — confidence score in `[0.0, 1.0]`.
 
-* `:box` — `{x, y, width, height}` in pixel coordinates of the original image.
+* `:box` — `{x, y, width, height}` in pixel coordinates of the image the right way up.
 
 Results are sorted by descending confidence.
 
@@ -50,6 +50,20 @@ iex> meetup
 ...> |> Image.Detection.detect!()
 ...> |> Image.Detection.draw_bbox_with_labels!(meetup)
 ...> |> Image.write!("annotated.jpg")
+```
+
+## Photos with an orientation tag
+
+Phones usually store a photo unrotated, with an EXIF tag that says which way up it is. Boxes are in the coordinates of the picture the right way up, as a viewer shows it, and `draw_bbox_with_labels/3` draws on it that way up, so the two line up.
+
+`Image.crop/5` and the other functions of `image` work on the stored pixels, so turn the image upright yourself before using a box with them:
+
+```elixir
+iex> [%{box: {x, y, width, height}} | _] = detections
+iex> {:ok, {upright, _flags}} = Image.autorotate(meetup)
+iex> {:ok, laptop} = Image.crop(upright, x, y, width, height)
+iex> {Image.width(laptop), Image.height(laptop)}
+{831, 612}
 ```
 
 ## Available classes

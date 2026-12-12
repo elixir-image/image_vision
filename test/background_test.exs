@@ -1,6 +1,8 @@
 defmodule Image.BackgroundTest do
   use ExUnit.Case, async: false
 
+  alias ImageVision.OrientedImages
+
   @moduletag :ortex
 
   @image_path Path.join(__DIR__, "support/images/puppy.webp")
@@ -74,6 +76,40 @@ defmodule Image.BackgroundTest do
 
       assert opaque / total > 0.02,
              "alpha is too uniformly transparent — foreground not preserved"
+    end
+  end
+
+  describe "EXIF orientation" do
+    @describetag :ml
+    # BiRefNet takes about five seconds a call.
+    @describetag timeout: 300_000
+
+    test "mask/2 returns the mask of the upright picture" do
+      picture = Image.open!(@image_path)
+
+      mask =
+        picture
+        |> Image.Background.mask!()
+        |> OrientedImages.pixels()
+
+      for {orientation, stored} <- OrientedImages.all(picture) do
+        assert OrientedImages.pixels(Image.Background.mask!(stored)) == mask,
+               "orientation #{orientation}"
+      end
+    end
+
+    test "remove/2 returns the cutout of the upright picture" do
+      picture = Image.open!(@image_path)
+
+      cutout =
+        picture
+        |> Image.Background.remove!()
+        |> OrientedImages.pixels()
+
+      for {orientation, stored} <- OrientedImages.all(picture) do
+        assert OrientedImages.pixels(Image.Background.remove!(stored)) == cutout,
+               "orientation #{orientation}"
+      end
     end
   end
 
