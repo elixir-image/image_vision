@@ -16,6 +16,8 @@ defmodule Image.SegmentationTest do
 
   describe "segment/2 — SAM 2 promptable segmentation" do
     @describetag :ml
+    # Most tests run SAM 2 over the whole corpus, and whichever runs first loads it.
+    @describetag timeout: 300_000
 
     test "returns a mask and score for every corpus image" do
       for entry <- @corpus do
@@ -94,6 +96,8 @@ defmodule Image.SegmentationTest do
 
   describe "segment_panoptic/2 — DETR panoptic segmentation" do
     @describetag :ml
+    # Most tests run DETR over the whole corpus, and whichever runs first loads it.
+    @describetag timeout: 300_000
 
     test "returns {:ok, segments}" do
       image = open_image(hd(@corpus))

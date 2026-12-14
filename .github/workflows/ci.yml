@@ -95,19 +95,35 @@ jobs:
       - name: Run tests
         run: mix test --exclude ml
 
+      # Model weights are about 2 GB. The key follows the mix task that
+      # lists every default model, so it changes only when a model does,
+      # and the restore key brings back the last set even then. The cache
+      # is saved after a failed test run too, so no run repeats a download.
       - name: Restore model cache
+        id: models
         if: matrix.lint
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cache/image_vision
             ~/.cache/bumblebee
-          key: models-v1-${{ hashFiles('lib/*.ex') }}
+          key: models-v2-${{ hashFiles('lib/mix/tasks/image_vision.download_models.ex') }}
+          restore-keys: |
+            models-v2-
 
       - name: Run ML tests
         if: matrix.lint
         run: mix test --only ml
         timeout-minutes: 30
+
+      - name: Save model cache
+        if: always() && steps.models.outcome == 'success' && steps.models.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/image_vision
+            ~/.cache/bumblebee
+          key: models-v2-${{ hashFiles('lib/mix/tasks/image_vision.download_models.ex') }}
 
       - name: Verify hex package builds
         if: matrix.lint
@@ -198,14 +214,30 @@ jobs:
       - name: Compile (warnings as errors)
         run: mix compile --warnings-as-errors
 
+      # Model weights are about 2 GB. The key follows the mix task that
+      # lists every default model, so it changes only when a model does,
+      # and the restore key brings back the last set even then. The cache
+      # is saved after a failed test run too, so no run repeats a download.
       - name: Restore model cache
-        uses: actions/cache@v6
+        id: models
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cache/image_vision
             ~/.cache/bumblebee
-          key: models-v1-${{ hashFiles('lib/*.ex') }}
+          key: models-v2-${{ hashFiles('lib/mix/tasks/image_vision.download_models.ex') }}
+          restore-keys: |
+            models-v2-
 
       - name: Run tests
         run: mix test --include ml
         timeout-minutes: 30
+
+      - name: Save model cache
+        if: always() && steps.models.outcome == 'success' && steps.models.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/image_vision
+            ~/.cache/bumblebee
+          key: models-v2-${{ hashFiles('lib/mix/tasks/image_vision.download_models.ex') }}
