@@ -46,10 +46,7 @@ defmodule ImageVision.MixProject do
   defp deps do
     [
       # The core image-processing library.
-      # RELEASE REVIEW ONLY: path dependencies, not to be committed.
-      # Restore {:image, "~> 1.1"} (and drop :color) at publish time.
-      {:image, path: "../image"},
-      {:color, path: "../color", override: true},
+      {:image, "~> 1.1"},
 
       # Used to download ONNX model weights on first call.
       {:req, "~> 0.5"},
