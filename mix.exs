@@ -1,7 +1,7 @@
 defmodule ImageVision.MixProject do
   use Mix.Project
 
-  @version "0.6.0"
+  @version "0.7.0"
   @app_name "image_vision"
 
   def project do
@@ -59,9 +59,13 @@ defmodule ImageVision.MixProject do
       # Classification and embedding use Bumblebee servings.
       {:bumblebee, "~> 0.7", optional: true},
       #
-      # Nx and EXLA are required for inference.
+      # Nx is required for inference.
       {:nx, "~> 0.12"},
-      {:exla, "~> 0.12"},
+      #
+      # EXLA compiles the Bumblebee models and is the fast Nx backend.
+      # Optional, since building it compiles C++ for many minutes and
+      # the Ortex-backed modules do not need it. Hosts add it themselves.
+      {:exla, "~> 0.12", optional: true},
       #
       # ImageNet normalisation in the Ortex-backed modules
       # (Image.Segmentation, Image.Background). Bumblebee also depends
@@ -70,8 +74,12 @@ defmodule ImageVision.MixProject do
       #
       # EXLA 0.13.x requires `fine ~> 0.1`, which resolves to fine 0.2.0
       # and fails to compile. Ortex holds Nx below 1.0, so EXLA 1.x
-      # (which supports fine 0.2) is out of reach. Remove this cap once
-      # Ortex allows Nx 1.x and the EXLA requirement moves to `~> 1.1`.
+      # (which supports fine 0.2) is out of reach. Required even though
+      # EXLA is optional: Mix ignores an optional dependency's requirement
+      # when another dependency brings it in, so only this keeps a host
+      # that adds EXLA on fine 0.1. fine is C++ headers and one module, so
+      # it costs other hosts nothing. Remove this cap once Ortex allows
+      # Nx 1.x and the EXLA requirement moves to `~> 1.1`.
       {:fine, "~> 0.1.6", runtime: false},
 
       # --- Tooling ---

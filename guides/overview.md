@@ -202,19 +202,20 @@ Different modules need different runtimes:
 | `Image.Detection`, `Image.Segmentation`, `Image.Background` | Ortex | ONNX Runtime, on the CPU. |
 | `Image.FaceDetection` | Ortex | ONNX Runtime, on the CPU. The model is ~340 KB. |
 
-Add `:image_vision` to your deps plus the runtime stack you need. `:nx` and `:exla` come with `:image_vision`. The minimum to use everything is:
+Add `:image_vision` to your deps plus the runtime stack you need. The minimum to use everything is:
 
 ```elixir
 def deps do
   [
-    {:image_vision, "~> 0.6"},
+    {:image_vision, "~> 0.7"},
     {:bumblebee, "~> 0.7"},
+    {:exla, "~> 0.12"},
     {:ortex, "~> 0.1"}
   ]
 end
 ```
 
-If you only need Ortex-backed tasks (Detection / Segmentation / Background / FaceDetection), you can drop Bumblebee. If you only need Bumblebee-backed tasks (Classification / Captioning / ZeroShot), you can drop Ortex.
+If you only need Ortex-backed tasks (Detection / Segmentation / Background / FaceDetection), you can drop Bumblebee and EXLA, and skip building EXLA's C++, which takes many minutes. If you only need Bumblebee-backed tasks (Classification / Captioning / ZeroShot), you can drop Ortex.
 
 ### Servings
 
@@ -248,7 +249,7 @@ In a containerised deployment, mount both directories as volumes so the model we
 
 Every model runs on the CPU out of the box. The models that run on Bumblebee use a GPU when EXLA is built for one: CUDA for NVIDIA or ROCm for AMD, both on Linux. EXLA has no GPU support on macOS. See the [EXLA documentation](https://hexdocs.pm/exla/EXLA.html) for how to choose the build. The models that run on Ortex always use the CPU.
 
-On a CPU too, set `config :nx, default_backend: EXLA.Backend`. The images are converted and the results processed on Nx's default backend, and Nx's own pure-Elixir one is far slower.
+On a CPU too, when your application has EXLA, set `config :nx, default_backend: EXLA.Backend`. The images are converted and the results processed on Nx's default backend, and Nx's own pure-Elixir one is far slower.
 
 ## Related
 

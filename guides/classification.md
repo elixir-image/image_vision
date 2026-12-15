@@ -111,8 +111,9 @@ mix image_vision.download_models --classify
 
 ## Dependencies
 
-Classification requires `:bumblebee`. `:nx` and `:exla` come with `image_vision`. Add to `mix.exs`:
+Classification requires `:bumblebee` and `:exla`, which runs the model; without EXLA one image takes more than ten minutes. Add to `mix.exs`:
 
 ```elixir
-{:bumblebee, "~> 0.7"}
+{:bumblebee, "~> 0.7"},
+{:exla, "~> 0.12"}
 ```

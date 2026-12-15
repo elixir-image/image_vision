@@ -70,7 +70,8 @@ defmodule ImageVision do
   present, so `:image_vision` costs nothing if you don't need it:
 
   * `Image.Classification`, `Image.Captioning` and `Image.ZeroShot`
-    require `:bumblebee`.
+    require `:bumblebee`, and `:exla` to run their models: without it
+    one image takes more than ten minutes.
 
   * `Image.Segmentation`, `Image.Detection`, `Image.FaceDetection` and
     `Image.Background` require `:ortex`.
@@ -80,11 +81,9 @@ defmodule ImageVision do
   @doc false
   def bumblebee_configured? do
     # Only Nx and Bumblebee are required at compile time for the
-    # `Image.Classification` module to be defined. An Nx compiler
-    # backend (`:exla`, `:torchx`, …) is also required at runtime
-    # for the servings to actually run, but we don't gate compilation
-    # on it — users will get a clear error from
-    # `Application.ensure_all_started/1` at boot if it is missing.
+    # Bumblebee-backed modules to be defined. EXLA, which is optional,
+    # is not checked: the modules use EXLA when it is loaded at run time
+    # and fall back to Nx's evaluator, which is very slow, when not.
     Enum.reduce_while([Nx, Bumblebee], true, fn mod, flag ->
       case Code.ensure_compiled(mod) do
         {:module, _module} -> {:cont, flag}

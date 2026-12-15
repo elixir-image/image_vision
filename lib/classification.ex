@@ -101,10 +101,11 @@ if ImageVision.bumblebee_configured?() do
 
     ## Optional dependency
 
-    This module is only available when [Bumblebee](https://hex.pm/packages/bumblebee),
-    [Nx](https://hex.pm/packages/nx), and an Nx compiler such as
-    [EXLA](https://hex.pm/packages/exla) are configured in your
-    application's `mix.exs`.
+    This module is only available when [Bumblebee](https://hex.pm/packages/bumblebee)
+    is in your application's `mix.exs`. Add [EXLA](https://hex.pm/packages/exla)
+    as well, which `image_vision` declares as optional: it compiles the
+    model, and without it one image takes more than ten minutes on Nx's
+    pure-Elixir evaluator.
 
     """
 

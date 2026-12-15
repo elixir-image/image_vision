@@ -9,6 +9,10 @@
 # brings in (nx_image was one). A dependency's warnings never fail its
 # consumer's build, so this script checks the compile output instead.
 #
+# None of the consumers has EXLA, which image_vision declares optional.
+# The ortex consumer also runs every Ortex-backed task (see
+# ortex_without_exla.exs), so it needs the models or network access.
+#
 # Usage: .github/scripts/optional_deps.sh none|ortex|bumblebee
 set -euo pipefail
 
@@ -80,6 +84,15 @@ actual="$(
 if [ "${actual}" != "${expected}" ]; then
   echo "::error::for ${variant}, expected task modules [${expected}], compiled [${actual}]"
   status=1
+fi
+
+if [ -d deps/exla ] || [ -d deps/xla ]; then
+  echo "::error::a consumer with ${variant} fetched EXLA, which image_vision declares optional"
+  status=1
+fi
+
+if [ "${variant}" = ortex ]; then
+  mix run "${root}/.github/scripts/ortex_without_exla.exs" "${root}" || status=1
 fi
 
 exit "${status}"

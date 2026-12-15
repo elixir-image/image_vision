@@ -96,8 +96,9 @@ A vision classifier runs the encoder once per image and is done. A captioner run
 
 ## Dependencies
 
-Captioning requires `:bumblebee`. `:nx` and `:exla` come with `image_vision`. Add to `mix.exs`:
+Captioning requires `:bumblebee` and `:exla`, which runs the model; without EXLA one image takes more than ten minutes. Add to `mix.exs`:
 
 ```elixir
-{:bumblebee, "~> 0.7"}
+{:bumblebee, "~> 0.7"},
+{:exla, "~> 0.12"}
 ```

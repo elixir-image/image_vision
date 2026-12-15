@@ -33,10 +33,11 @@ Add `:image_vision` to `mix.exs` along with whichever optional ML runtime the ta
 ```elixir
 def deps do
   [
-    {:image_vision, "~> 0.6"},
+    {:image_vision, "~> 0.7"},
 
     # Required for Image.Classification, Image.Captioning and Image.ZeroShot
     {:bumblebee, "~> 0.7"},
+    {:exla, "~> 0.12"},
 
     # Required for Image.Detection, Image.Segmentation, Image.Background
     # and Image.FaceDetection
@@ -45,7 +46,7 @@ def deps do
 end
 ```
 
-`:bumblebee` and `:ortex` are optional: omit either one and the modules that need it are not compiled. `:nx` and `:exla` are dependencies of `image_vision` itself, so they need no entry of their own, except with `runtime: false` (see [Loaded models](#loaded-models)).
+`:bumblebee` and `:ortex` are optional: omit either one and the modules that need it are not compiled. `:exla` is optional too, and the Bumblebee-backed modules need it: without it their models run on Nx's pure-Elixir evaluator, which takes more than ten minutes for one image. Leave it out when you only use the Ortex-backed modules, since building it compiles C++ for many minutes.
 
 ## Quick start
 
@@ -106,9 +107,9 @@ iex> Image.ZeroShot.classify(puppy, ["a dog", "a cat", "a horse"])
 
 ## Prerequisites
 
-`image_vision` runs on macOS and Linux, on Intel and ARM. On Windows, use it inside WSL, since EXLA has no Windows build. Some dependencies compile native code when they are first installed, so you need:
+`image_vision` runs on macOS and Linux, on Intel and ARM. On Windows, use it inside WSL: EXLA has no Windows build, and nothing else is tested there. Some dependencies compile native code when they are first installed, so you need:
 
-* **A C++ compiler and `make`**, always, for `:exla`. On macOS install the Xcode Command Line Tools (`xcode-select --install`). On Linux install `build-essential` (Debian and Ubuntu) or `gcc-c++` and `make` (Fedora and RHEL).
+* **A C++ compiler and `make`**, when you add `:exla`. On macOS install the Xcode Command Line Tools (`xcode-select --install`). On Linux install `build-essential` (Debian and Ubuntu) or `gcc-c++` and `make` (Fedora and RHEL).
 
 * **A Rust toolchain**, when you use `:ortex`, which detection, face detection, segmentation and background removal need. Install it with [rustup](https://rustup.rs):
 
@@ -188,13 +189,13 @@ All models are permissively licensed. Weights are downloaded automatically on fi
 
 ### Tensor backend
 
-Images are converted to tensors, and model outputs post-processed, on Nx's default backend. Set it to EXLA, which `image_vision` already depends on, in `config/config.exs`:
+Images are converted to tensors, and model outputs post-processed, on Nx's default backend. When your application has `:exla`, set it as that backend in `config/config.exs`:
 
 ```elixir
 config :nx, default_backend: EXLA.Backend
 ```
 
-Without it, Nx uses its pure-Elixir `Nx.BinaryBackend`, and the tensor work around each model call runs far slower: a face detection pass takes about 400 ms instead of 30 ms.
+Without it, Nx uses its pure-Elixir `Nx.BinaryBackend`, and the tensor work around each model call runs far slower: a face detection pass takes about 400 ms instead of 30 ms. An application that only uses the Ortex-backed modules may prefer that to building EXLA.
 
 ### Model cache
 
@@ -222,14 +223,14 @@ end
 def application do
   [
     mod: {MyApp.Application, []},
-    extra_applications: [:logger, :exla, :image, :req]
+    extra_applications: [:logger, :image, :req]
   ]
 end
 
 defp deps do
   [
-    {:image_vision, "~> 0.6", runtime: false}
-    # :bumblebee and :ortex as above, without `runtime: false`
+    {:image_vision, "~> 0.7", runtime: false}
+    # :bumblebee, :exla and :ortex as above, without `runtime: false`
   ]
 end
 ```
@@ -246,11 +247,11 @@ children = [
 
 Each application has to be started before your own:
 
-* **`:exla`** — runs the Bumblebee models, and the tensor work when it is the default backend. Without it, a serving in your `children` stops your application from booting, and calls exit with "no process" for `EXLA.Client`.
-
 * **`:req`** — downloads the ONNX models. Without it, the first download returns an error with the reason `:download_failed`.
 
 * **`:image`** — starts the process and the applications that `image` itself relies on, such as `:vix`.
+
+`:exla` is not among them: it is your own dependency, so Mix starts it.
 
 The `releases:` entry adds `:image_vision` to the release without starting it. Without it, the release fails to boot because `ImageVision.ModelRegistry` does not exist.
 
@@ -308,4 +309,4 @@ The full API documentation is on [HexDocs](https://hexdocs.pm/image_vision).
 
 ## License
 
-`image_vision` is licensed under the Apache License 2.0; see [LICENSE.md](https://github.com/elixir-image/image_vision/blob/v0.6.0/LICENSE.md).
+`image_vision` is licensed under the Apache License 2.0; see [LICENSE.md](https://github.com/elixir-image/image_vision/blob/v0.7.0/LICENSE.md).

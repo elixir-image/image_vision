@@ -150,11 +150,12 @@ jobs:
           MIX_ENV: release
         run: mix docs --warnings-as-errors
 
-  # image_vision's own build has both Ortex and Bumblebee, so it cannot
-  # see a module that breaks when a consumer has only one of them, or
-  # neither. This job builds it as a path dependency of a generated
-  # consumer for each case and fails on any warning in its compile
-  # output, or if the wrong task modules compile. See the script.
+  # image_vision's own build has Ortex, Bumblebee and EXLA, so it cannot
+  # see a module that breaks when a consumer has only one runtime, or
+  # neither, or no EXLA. This job builds it as a path dependency of a
+  # generated consumer without EXLA for each case and fails on any
+  # warning in its compile output, or if the wrong task modules compile.
+  # The ortex consumer also runs every Ortex-backed task. See the script.
   optional-deps:
     name: "Optional dependencies: ${{ matrix.variant }}"
     runs-on: ubuntu-latest
@@ -175,6 +176,17 @@ jobs:
         with:
           elixir-version: ${{ matrix.elixir }}
           otp-version: ${{ matrix.otp }}
+
+      - name: Restore model cache
+        if: matrix.variant == 'ortex'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/image_vision
+            ~/.cache/bumblebee
+          key: models-v2-${{ hashFiles('lib/mix/tasks/image_vision.download_models.ex') }}
+          restore-keys: |
+            models-v2-
 
       - name: Compile as a dependency of a consumer with ${{ matrix.variant }}
         run: .github/scripts/optional_deps.sh ${{ matrix.variant }}

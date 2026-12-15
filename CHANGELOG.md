@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.0] 2026-12-15
+
+### Breaking changes
+
+* `:exla` is an optional dependency, so a host that only uses the Ortex-backed modules no longer compiles EXLA. Hosts using `Image.Classification`, `Image.Captioning` or `Image.ZeroShot` add `{:exla, "~> 0.12"}` themselves.
+
 ## [0.6.0] 2026-12-14
 
 ### Breaking changes

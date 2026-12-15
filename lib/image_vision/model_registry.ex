@@ -24,7 +24,7 @@ defmodule ImageVision.ModelRegistry do
   registry to your own supervision tree:
 
       # mix.exs, in deps/0
-      {:image_vision, "~> 0.6", runtime: false}
+      {:image_vision, "~> 0.7", runtime: false}
 
       # application.ex
       children = [
@@ -36,17 +36,12 @@ defmodule ImageVision.ModelRegistry do
   releases. Name them in `mix.exs`:
 
       # in application/0
-      extra_applications: [:logger, :exla, :image, :req]
+      extra_applications: [:logger, :image, :req]
 
       # in project/0
       releases: [my_app: [applications: [image_vision: :load]]]
 
   Each must start before your own application:
-
-  * `:exla` runs the Bumblebee models, and the tensor work when it is
-    the default Nx backend. Without it, calls exit because
-    `EXLA.Client` is not running, and a serving in your supervision
-    tree stops your application from booting.
 
   * `:req` downloads the ONNX models. Without it, the first download
     returns an error with the reason `:download_failed`.
@@ -56,6 +51,11 @@ defmodule ImageVision.ModelRegistry do
 
   Without the `releases:` entry, a release fails to boot because this
   module is not in it.
+
+  `:exla`, which the Bumblebee-backed modules need, is not one of them.
+  `image_vision` only declares it as optional, so a host that uses those
+  modules lists `:exla` in its own `deps`, and Mix starts it like any
+  other dependency of the host.
 
   When the registry is not running, models are loaded on every call
   and a warning is logged.
